@@ -502,7 +502,7 @@ class KivyIntegrationRegressions(unittest.TestCase):
 
     def test_compact_header_navigation_and_feedback(self):
         self.app._update_compact_layout(380)
-        self.assertEqual(self.app.brand_title.text, "FRASES")
+        self.assertEqual(self.app.brand_title.text, "KRYPHRASIS")
         self.assertEqual(self.app.brand_tagline.text, "")
         self.assertFalse(self.app.header_status.shorten)
         for button in self.app.nav_buttons.values():

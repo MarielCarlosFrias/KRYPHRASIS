@@ -1,6 +1,6 @@
-![Frases Secretas](assets/branding/banner.png)
+![KRYPHRASIS](assets/branding/banner.png)
 
-# Frases Secretas
+# KRYPHRASIS
 
 Aplicação nativa e multiplataforma de cifras de substituição personalizadas e criptoanálise de mensagens, desenvolvida em **Python + Kivy**. A mesma interface e lógica são suportadas nativamente no **Windows**, **Linux** e **Android**.
 

@@ -1,8 +1,8 @@
 [app]
-# Aplicação Frases Secretas — o main.py fica no mesmo diretório deste ficheiro.
-title = Frases Secretas
-package.name = frasessecretas
-package.domain = org.frasessecretas
+# Aplicação KRYPHRASIS — o main.py fica no mesmo diretório deste ficheiro.
+title = KRYPHRASIS
+package.name = kryphrasis
+package.domain = org.kryphrasis
 source.dir = .
 source.include_exts = py,json,png,jpg,kv,atlas,ttf,txt
 source.exclude_dirs = tests, venv, .venv, .kivyenv, refapp, .runtime-data, .pytest_cache

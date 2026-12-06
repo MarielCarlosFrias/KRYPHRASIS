@@ -1,8 +1,8 @@
 [project]
-name = "secretspeaks"
+name = "kryphrasis"
 version = "1.2.0"
 description = "Aplicação nativa multiplataforma de cifras personalizadas em Python e Kivy"
-authors = [{ name = "Secretspeaks Team" }]
+authors = [{ name = "MarielCarlosFrias" }]
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

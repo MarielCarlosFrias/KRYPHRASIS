@@ -58,7 +58,7 @@ Window.clearcolor = THEME["bg_window"]
 class FrasesSecretasApp(App):
     """Controlador central e ponto de entrada da aplicação Frases Secretas."""
 
-    title = "Frases Secretas"
+    title = "KRYPHRASIS"
 
     current_tab = StringProperty("editor")
     active_alphabet_name = StringProperty("Cifra inicial")
@@ -140,7 +140,7 @@ class FrasesSecretasApp(App):
 
         # Título e Subtítulo
         brand_box = BoxLayout(orientation="vertical", size_hint_x=0.55, spacing=dp(2))
-        self.brand_title = make_label("FRASES SECRETAS", height=24, color=THEME["text_primary"], font_size=16, bold=True)
+        self.brand_title = make_label("KRYPHRASIS", height=24, color=THEME["text_primary"], font_size=16, bold=True)
         self.brand_tagline = make_label("CIFRAS · DADOS LOCAIS", height=18, color=THEME["text_secondary"], font_size=9, bold=True)
         self.brand_title.shorten = True
         self.brand_tagline.shorten = True
@@ -217,7 +217,7 @@ class FrasesSecretasApp(App):
         very_compact = width < dp(420)
         self.logo_box.size = (0, 0) if very_compact else (dp(42), dp(42))
         self.logo_box.opacity = 0 if very_compact else 1
-        self.brand_title.text = "FRASES" if very_compact else "FRASES SECRETAS"
+        self.brand_title.text = "KRYPHRASIS"
         self.brand_tagline.text = "" if compact else "CIFRAS · DADOS LOCAIS"
         self.header_status.font_size = dp(10 if compact else 11)
         for button in self.nav_buttons.values():
