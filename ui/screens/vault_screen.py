@@ -1,0 +1,357 @@
+"""Tela de Gerenciamento e Armazenamento de Alfabetos (Cofre)."""
+from kivy.core.window import Window
+from kivy.metrics import dp
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.gridlayout import GridLayout
+from kivy.uix.screenmanager import Screen
+from kivy.uix.scrollview import ScrollView
+
+from ui.components.buttons import AppButton
+from ui.components.dialogs import (
+    show_confirm_dialog,
+    show_info_dialog,
+    show_input_dialog,
+    show_json_dialog,
+)
+from ui.components.inputs import AppTextInput
+from ui.theme import THEME, apply_surface, format_count, make_label, make_wrapping_label
+
+
+class VaultScreen(Screen):
+    """Tela para salvar, carregar, renomear, excluir, importar e exportar alfabetos."""
+
+    def __init__(self, app_controller, **kwargs):
+        super().__init__(**kwargs)
+        self.app = app_controller
+        self._rendered_state = None
+        self._last_active_name = app_controller.active_alphabet_name
+        self._build_ui()
+        Window.bind(width=self._on_window_width)
+
+    def _build_ui(self):
+        scroll = ScrollView(bar_width=dp(6), scroll_type=["bars", "content"])
+        body = BoxLayout(
+            orientation="vertical",
+            padding=[dp(12), dp(10)],
+            spacing=dp(12),
+            size_hint_y=None,
+        )
+        body.bind(minimum_height=body.setter("height"))
+
+        # 1. Card para Salvar o Alfabeto Atual
+        save_card = BoxLayout(
+            orientation="vertical",
+            size_hint_y=None,
+            height=dp(110),
+            padding=[dp(12), dp(10)],
+            spacing=dp(8),
+        )
+        apply_surface(save_card, THEME["bg_surface"], radius=10, outline_color=THEME["border"])
+
+        save_card.add_widget(
+            make_label("GUARDAR O ALFABETO ATUAL", height=24, color=THEME["text_primary"], font_size=13, bold=True)
+        )
+
+        save_bar = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+        self.name_input = AppTextInput(
+            text=self.app.active_alphabet_name,
+            hint="Nome para o novo alfabeto...",
+            height=48,
+            font_size=13,
+        )
+        self.name_input.multiline = False
+
+        save_btn = AppButton(text="Guardar", icon_name="save", variant="primary", height=48, font_size=13, size_hint_x=0.35)
+        save_btn.bind(on_release=lambda *_: self._save_alphabet())
+        save_bar.add_widget(self.name_input)
+        save_bar.add_widget(save_btn)
+        save_card.add_widget(save_bar)
+
+        body.add_widget(save_card)
+
+        # 2. Portabilidade Individual e Backup Completo com Ícones
+        self.portability_grid = GridLayout(
+            cols=2 if Window.width < dp(560) else 4,
+            size_hint_y=None,
+            height=dp(104) if Window.width < dp(560) else dp(48),
+            spacing=dp(8),
+        )
+        btn_export = AppButton(text="Exportar JSON", icon_name="upload", variant="indigo", height=48, font_size=11)
+        btn_export.bind(on_release=lambda *_: self._export_active_json())
+
+        btn_import = AppButton(text="Importar JSON", icon_name="download", variant="secondary", height=48, font_size=11)
+        btn_import.bind(on_release=lambda *_: self._open_import_dialog())
+
+        btn_full_backup = AppButton(text="Backup Geral", icon_name="vault", variant="secondary", height=48, font_size=11)
+        btn_full_backup.bind(on_release=lambda *_: self._export_full_backup())
+
+        btn_restore_backup = AppButton(text="Restaurar Geral", icon_name="refresh", variant="secondary", height=48, font_size=11)
+        btn_restore_backup.bind(on_release=lambda *_: self._open_restore_backup_dialog())
+
+        self.portability_grid.add_widget(btn_export)
+        self.portability_grid.add_widget(btn_import)
+        self.portability_grid.add_widget(btn_full_backup)
+        self.portability_grid.add_widget(btn_restore_backup)
+        body.add_widget(self.portability_grid)
+
+        # 3. Lista de Alfabetos Guardados
+        self.alphabets_header = make_label(
+            "ALFABETOS GUARDADOS (0)", height=28, color=THEME["text_primary"], font_size=13, bold=True
+        )
+        body.add_widget(self.alphabets_header)
+
+        self.cards_container = BoxLayout(
+            orientation="vertical",
+            size_hint_y=None,
+            spacing=dp(10),
+        )
+        self.cards_container.bind(minimum_height=self.cards_container.setter("height"))
+        body.add_widget(self.cards_container)
+
+        # 4. Informação do Arquivo de Dados
+        self.file_info_label = make_wrapping_label(
+            f"Ficheiro de persistência local: {self.app.storage_file_path}",
+            color=THEME["text_secondary"],
+            font_size=10,
+        )
+        body.add_widget(self.file_info_label)
+
+        scroll.add_widget(body)
+        self.add_widget(scroll)
+
+    def _on_window_width(self, _window=None, width=None):
+        current_width = Window.width if width is None else width
+        compact = current_width < dp(560)
+        self.portability_grid.cols = 2 if compact else 4
+        self.portability_grid.height = dp(104 if compact else 48)
+
+    def refresh_list(self):
+        """Atualiza cartões só quando os dados mudam e preserva o nome digitado."""
+        active = self.app.active_alphabet_name
+        saved = {name: dict(mapping) for name, mapping in self.app.saved_alphabets.items()}
+        if active in saved:
+            saved[active] = dict(self.app.mapping)
+        state = (active, saved)
+        if state == self._rendered_state:
+            return
+
+        previous_active = self._last_active_name
+        if not self.name_input.text.strip() or self.name_input.text == previous_active:
+            self.name_input.text = active
+        self._last_active_name = active
+        self.cards_container.clear_widgets()
+        self.alphabets_header.text = f"ALFABETOS GUARDADOS ({len(saved)})"
+
+        for name, mapping in saved.items():
+            is_active = (name == active)
+            card = BoxLayout(
+                orientation="vertical",
+                size_hint_y=None,
+                height=dp(118),
+                padding=[dp(12), dp(10)],
+                spacing=dp(8),
+            )
+            border_color = THEME["emerald"] if is_active else THEME["border"]
+            apply_surface(card, THEME["bg_surface"], radius=10, outline_color=border_color, outline_width=1.2 if is_active else 1.0)
+
+            # Cabeçalho do Card
+            header_row = BoxLayout(size_hint_y=None, height=dp(26), spacing=dp(8))
+            title_text = f"[ATIVO] {name}" if is_active else name
+            lbl_name = make_label(
+                title_text,
+                height=26,
+                color=THEME["emerald"] if is_active else THEME["text_primary"],
+                font_size=14,
+                bold=True,
+            )
+            lbl_name.shorten = True
+            lbl_name.shorten_from = "right"
+            header_row.add_widget(lbl_name)
+
+            lbl_count = make_label(
+                format_count(len(mapping), "símbolo", "símbolos"),
+                height=26,
+                color=THEME["text_secondary"],
+                font_size=11,
+                halign="right",
+            )
+            header_row.add_widget(lbl_count)
+            card.add_widget(header_row)
+
+            # Barra de Ações do Alfabeto
+            btn_grid = GridLayout(cols=4, size_hint_y=None, height=dp(48), spacing=dp(6))
+
+            # 1. Ativar
+            btn_activate = AppButton(
+                text="Ativo" if is_active else "Ativar",
+                variant="primary" if is_active else "secondary",
+                height=48,
+                font_size=11,
+                disabled=is_active,
+            )
+            btn_activate.bind(on_release=lambda _b, n=name: self._activate_alphabet(n))
+            btn_grid.add_widget(btn_activate)
+
+            # 2. Renomear
+            btn_rename = AppButton(text="Renomear", variant="secondary", height=48, font_size=11)
+            btn_rename.bind(on_release=lambda _b, n=name: self._open_rename_dialog(n))
+            btn_grid.add_widget(btn_rename)
+
+            # 3. Exportar
+            btn_exp = AppButton(text="Exportar", variant="indigo", height=48, font_size=11)
+            btn_exp.bind(on_release=lambda _b, n=name: self._export_single_json(n))
+            btn_grid.add_widget(btn_exp)
+
+            # 4. Apagar (com diálogo de confirmação seguro!)
+            btn_del = AppButton(text="Apagar", variant="danger", height=48, font_size=11)
+            btn_del.bind(on_release=lambda _b, n=name: self._confirm_delete(n))
+            btn_grid.add_widget(btn_del)
+
+            card.add_widget(btn_grid)
+            self.cards_container.add_widget(card)
+        self._rendered_state = state
+
+    def _save_alphabet(self):
+        new_name = self.name_input.text.strip()
+        if not new_name:
+            show_info_dialog("Nome Obrigatório", "Escreva um nome para guardar o alfabeto.")
+            return
+        if new_name in self.app.saved_alphabets and new_name != self.app.active_alphabet_name:
+            show_confirm_dialog(
+                "Substituir alfabeto?",
+                f'Já existe um alfabeto chamado "{new_name}". O conteúdo guardado desse alfabeto será substituído.',
+                on_confirm=lambda: self._perform_save(new_name),
+                confirm_text="Substituir",
+                is_danger=True,
+            )
+            return
+        self._perform_save(new_name)
+
+    def _perform_save(self, name: str):
+        error = self.app.save_named_alphabet(name)
+        if error:
+            # O rascunho do nome é necessário para corrigir ou tentar novamente.
+            show_info_dialog("Erro ao Guardar", error)
+            return
+        self.refresh_list()
+        self.app.notify(f'Alfabeto "{name}" guardado e ativo')
+
+    def _activate_alphabet(self, name: str):
+        error = self.app.load_alphabet(name)
+        self.refresh_list()
+        if error:
+            show_info_dialog("Não foi possível ativar", error)
+        else:
+            self.app.notify(f'Alfabeto "{name}" ativado')
+
+    def _open_rename_dialog(self, old_name: str):
+        def _on_confirm(new_name: str):
+            error = self.app.rename_alphabet(old_name, new_name)
+            if error:
+                return error
+            self.refresh_list()
+            return None
+
+        show_input_dialog(
+            title="Renomear Alfabeto",
+            prompt=f'Escreva o novo nome para "{old_name}":',
+            default_text=old_name,
+            on_confirm=_on_confirm,
+        )
+
+    def _confirm_delete(self, name: str):
+        if len(self.app.saved_alphabets) <= 1:
+            show_info_dialog(
+                "Ação Bloqueada",
+                "Não é possível apagar o único alfabeto existente. A aplicação precisa de pelo menos um alfabeto.",
+            )
+            return
+
+        def _do_delete():
+            error = self.app.delete_alphabet(name)
+            self.refresh_list()
+            if error:
+                show_info_dialog("Não foi possível apagar", error)
+            else:
+                self.app.notify(f'Alfabeto "{name}" apagado')
+
+        show_confirm_dialog(
+            title="Confirmar Remoção",
+            message=f'Tem a certeza de que quer apagar o alfabeto "{name}"?\nEsta ação não pode ser desfeita.',
+            on_confirm=_do_delete,
+            confirm_text="Sim, apagar",
+            is_danger=True,
+        )
+
+    def _show_export_dialog(self, title: str, payload: str):
+        show_json_dialog(
+            title=title,
+            initial_text=payload,
+            mode="export",
+            on_copied=lambda: self.app.notify("JSON copiado"),
+        )
+
+    def _export_active_json(self):
+        try:
+            payload = self.app.export_active_json()
+        except (TypeError, ValueError) as exc:
+            show_info_dialog("Não foi possível exportar", str(exc))
+            return
+        self._show_export_dialog(f"Exportar Alfabeto: {self.app.active_alphabet_name}", payload)
+
+    def _export_single_json(self, name: str):
+        try:
+            payload = self.app.export_alphabet_json(name)
+        except (TypeError, ValueError) as exc:
+            show_info_dialog("Não foi possível exportar", str(exc))
+            return
+        self._show_export_dialog(f"Exportar Alfabeto: {name}", payload)
+
+    def _export_full_backup(self):
+        try:
+            payload = self.app.export_full_backup_json()
+        except (TypeError, ValueError) as exc:
+            show_info_dialog("Não foi possível exportar", str(exc))
+            return
+        self._show_export_dialog("Backup Geral (Todos os Alfabetos)", payload)
+
+    def _open_import_dialog(self):
+        def _on_import(json_text: str):
+            error = self.app.import_json_alphabet(json_text)
+            if error:
+                return error
+            self.refresh_list()
+            self.app.notify(f'Alfabeto "{self.app.active_alphabet_name}" importado e ativado')
+            return None
+
+        show_json_dialog(
+            title="Importar Alfabeto via JSON",
+            initial_text="",
+            mode="import",
+            on_import=_on_import,
+        )
+
+    def _open_restore_backup_dialog(self):
+        show_confirm_dialog(
+            "Restaurar backup geral?",
+            "A restauração substituirá toda a coleção atual. Exporte um Backup Geral primeiro se quiser conservar os dados atuais.",
+            on_confirm=self._show_restore_json_dialog,
+            confirm_text="Continuar",
+            is_danger=True,
+        )
+
+    def _show_restore_json_dialog(self):
+        def _on_restore(json_text: str):
+            error = self.app.restore_full_backup_json(json_text)
+            if error:
+                return error
+            self.refresh_list()
+            self.app.notify("Backup geral restaurado com sucesso")
+            return None
+
+        show_json_dialog(
+            title="Restaurar Backup Completo",
+            initial_text="",
+            mode="import",
+            on_import=_on_restore,
+        )

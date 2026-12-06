@@ -1,0 +1,25 @@
+[project]
+name = "secretspeaks"
+version = "1.2.0"
+description = "Aplicação nativa multiplataforma de cifras personalizadas em Python e Kivy"
+authors = [{ name = "Secretspeaks Team" }]
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "Kivy>=2.3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.3.0",
+    "mypy>=1.9.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]

@@ -1,0 +1,869 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Frases Secretas — Aplicação nativa multiplataforma feita com Python + Kivy."""
+
+from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
+from typing import Dict, Optional
+
+from kivy.app import App
+from kivy.clock import Clock
+from kivy.core.window import Window
+from kivy.logger import Logger
+from kivy.metrics import dp
+from kivy.properties import DictProperty, StringProperty
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.gridlayout import GridLayout
+from kivy.uix.image import Image as KivyImage
+from kivy.uix.label import Label
+from kivy.uix.screenmanager import FadeTransition, ScreenManager
+from kivy.utils import platform
+
+from core.cipher import (
+    decrypt_text_with_mapping,
+    encrypt_text_with_mapping,
+    generate_atbash_mapping,
+    generate_caesar_mapping,
+    generate_identity_mapping,
+    generate_random_mapping,
+    invert_mapping,
+)
+from core.constants import BASE_CHARS
+from core.validator import inspect_mapping
+from storage.alphabet_repository import (
+    AlphabetRepository,
+    StorageConflictError,
+    UnsupportedStorageVersionError,
+)
+from ui.components.buttons import AppButton
+from ui.components.dialogs import show_info_dialog, show_toast
+from ui.screens.decrypt_screen import DecryptScreen
+from ui.screens.editor_screen import EditorScreen
+from ui.screens.encrypt_screen import EncryptScreen
+from ui.screens.vault_screen import VaultScreen
+from ui.theme import THEME, apply_surface, format_count, make_label, make_wrapping_label
+
+# Configuração de Janela para Desktop (Windows / Linux)
+if platform not in ("android", "ios"):
+    Window.size = (980, 760)
+    Window.minimum_width = 380
+    Window.minimum_height = 560
+else:
+    # Mantém o campo focado visível quando o teclado virtual abre.
+    Window.softinput_mode = "below_target"
+
+Window.clearcolor = THEME["bg_window"]
+
+
+class FrasesSecretasApp(App):
+    """Controlador central e ponto de entrada da aplicação Frases Secretas."""
+
+    title = "Frases Secretas"
+
+    current_tab = StringProperty("editor")
+    active_alphabet_name = StringProperty("Cifra inicial")
+    encrypt_source_text = StringProperty("")
+    decrypt_source_text = StringProperty("")
+
+    mapping = DictProperty({})
+    saved_alphabets = DictProperty({})
+    guesses = DictProperty({})
+    saved_guesses = DictProperty({})
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.repository: Optional[AlphabetRepository] = None
+        self._autosave_event = None
+        self._autosave_future: Optional[Future] = None
+        self._write_executor: Optional[ThreadPoolExecutor] = None
+        self._state_revision = 0
+        self._dirty = False
+        self._feedback_event = None
+        self._autosave_retry_delay = 0.8
+        self._autosave_error_active = False
+        self._autosave_pending = False
+        self._autosave_retryable_failure = False
+        self._manual_save_notification = False
+        self._stopping = False
+        self.nav_buttons: Dict[str, AppButton] = {}
+
+    @property
+    def storage_file_path(self) -> Path:
+        """Caminho absoluto do ficheiro JSON local no diretório do utilizador."""
+        return Path(self.user_data_dir) / "alfabetos_secretos.json"
+
+    def build(self):
+        # 1. Inicializa o Repositório de Persistência
+        self.repository = AlphabetRepository(self.storage_file_path)
+        self.saved_alphabets, self.active_alphabet_name = self.repository.load()
+        self.saved_guesses = dict(self.repository.saved_guesses)
+        self.mapping = dict(self.saved_alphabets.get(self.active_alphabet_name, {}))
+        self.guesses = dict(self.saved_guesses.get(self.active_alphabet_name, {}))
+
+        # 2. Layout Raiz
+        root = BoxLayout(orientation="vertical", padding=[dp(12), dp(10)], spacing=dp(10))
+
+        # 3. Header Superior com Identidade Visual & Status
+        header = BoxLayout(
+            size_hint_y=None,
+            height=dp(68),
+            padding=[dp(14), dp(8)],
+            spacing=dp(12),
+        )
+        apply_surface(header, THEME["bg_surface"], radius=12, outline_color=THEME["border"])
+
+        # Ícone de Identidade Visual e Janela
+        app_icon_path = Path(__file__).resolve().parent / "assets" / "branding" / "app_icon.png"
+        if app_icon_path.is_file():
+            self.icon = str(app_icon_path)
+            try:
+                Window.set_icon(str(app_icon_path))
+            except Exception:
+                pass
+
+        logo_path = Path(__file__).resolve().parent / "assets" / "branding" / "logo_transparent.png"
+        self.logo_box = BoxLayout(size_hint=(None, None), size=(dp(44), dp(44)), padding=dp(4))
+        apply_surface(self.logo_box, THEME["emerald_subtle"], radius=8, outline_color=THEME["emerald"])
+        if logo_path.is_file():
+            self.logo_box.add_widget(KivyImage(source=str(logo_path), fit_mode="contain"))
+        else:
+            logo_lbl = Label(
+                text="A / #",
+                color=THEME["emerald"],
+                font_size=dp(14),
+                bold=True,
+                halign="center",
+                valign="middle",
+            )
+            self.logo_box.add_widget(logo_lbl)
+        header.add_widget(self.logo_box)
+
+        # Título e Subtítulo
+        brand_box = BoxLayout(orientation="vertical", size_hint_x=0.55, spacing=dp(2))
+        self.brand_title = make_label("FRASES SECRETAS", height=24, color=THEME["text_primary"], font_size=16, bold=True)
+        self.brand_tagline = make_label("CIFRAS · DADOS LOCAIS", height=18, color=THEME["text_secondary"], font_size=9, bold=True)
+        self.brand_title.shorten = True
+        self.brand_tagline.shorten = True
+        brand_box.add_widget(self.brand_title)
+        brand_box.add_widget(self.brand_tagline)
+        header.add_widget(brand_box)
+
+        # Status do Alfabeto Ativo
+        self.header_status = make_label("", height=46, color=THEME["text_primary"], font_size=11, bold=True, halign="right")
+        header.add_widget(self.header_status)
+        root.add_widget(header)
+
+        # Feedback temporário com altura real; não fica cortado no cabeçalho móvel.
+        self.feedback_label = make_wrapping_label(
+            "", color=THEME["text_secondary"], font_size=12, halign="center"
+        )
+        root.add_widget(self.feedback_label)
+
+        # 4. Barra de Abas (Navigation Bar com Ícones Reais)
+        tabs_grid = GridLayout(cols=4, size_hint_y=None, height=dp(48), spacing=dp(8))
+        tabs_config = [
+            ("editor", "Alfabeto", "alphabet"),
+            ("encrypt", "Cifrar", "lock"),
+            ("decrypt", "Decifrar", "unlock"),
+            ("vault", "Cofre", "vault"),
+        ]
+
+        for tab_id, tab_label, icon_name in tabs_config:
+            btn = AppButton(
+                text=tab_label,
+                icon_name=icon_name,
+                variant="tab_active" if tab_id == self.current_tab else "secondary",
+                height=48,
+                font_size=12,
+            )
+            btn.bind(on_release=lambda _b, tid=tab_id: self.switch_screen(tid))
+            self.nav_buttons[tab_id] = btn
+            tabs_grid.add_widget(btn)
+
+        root.add_widget(tabs_grid)
+
+        # 5. Gerenciador de Telas (ScreenManager) com transição suave
+        self.screen_manager = ScreenManager(transition=FadeTransition(duration=0.12))
+
+        self.editor_screen = EditorScreen(self, name="editor")
+        self.encrypt_screen = EncryptScreen(self, name="encrypt")
+        self.decrypt_screen = DecryptScreen(self, name="decrypt")
+        self.vault_screen = VaultScreen(self, name="vault")
+
+        self.screen_manager.add_widget(self.editor_screen)
+        self.screen_manager.add_widget(self.encrypt_screen)
+        self.screen_manager.add_widget(self.decrypt_screen)
+        self.screen_manager.add_widget(self.vault_screen)
+
+        # Moldura estética do conteúdo
+        content_frame = BoxLayout(orientation="vertical", padding=[dp(4), dp(4)])
+        apply_surface(content_frame, THEME["bg_surface"], radius=12, outline_color=THEME["border"])
+        content_frame.add_widget(self.screen_manager)
+        root.add_widget(content_frame)
+
+        # Sincroniza estado inicial
+        Clock.schedule_once(lambda _dt: self._initial_sync(), 0)
+        Window.bind(on_key_down=self._on_window_key_down)
+        Window.bind(width=self._on_window_width)
+        self._update_compact_layout(Window.width)
+        return root
+
+    def _on_window_width(self, _window, width):
+        self._update_compact_layout(width)
+        self.update_header_status()
+
+    def _update_compact_layout(self, width):
+        compact = width < dp(600)
+        very_compact = width < dp(420)
+        self.logo_box.size = (0, 0) if very_compact else (dp(42), dp(42))
+        self.logo_box.opacity = 0 if very_compact else 1
+        self.brand_title.text = "FRASES" if very_compact else "FRASES SECRETAS"
+        self.brand_tagline.text = "" if compact else "CIFRAS · DADOS LOCAIS"
+        self.header_status.font_size = dp(10 if compact else 11)
+        for button in self.nav_buttons.values():
+            button.set_icon_visible(not compact)
+
+    def _initial_sync(self):
+        self.update_header_status()
+        self.editor_screen.refresh_all()
+        self.encrypt_screen.encrypt_now()
+        self.decrypt_screen.refresh_from_controller()
+        # A lista do cofre é construída só quando o separador é aberto.
+        if self.repository and self.repository.last_load_error:
+            show_info_dialog(
+                "Aviso sobre os dados locais",
+                "Parte do ficheiro local não pôde ser lida. Revise os alfabetos disponíveis e, "
+                "se necessário, restaure um backup no separador Cofre antes de fazer alterações.\n\n"
+                f"Detalhe: {self.repository.last_load_error}",
+            )
+
+    def update_header_status(self, validation=None):
+        """Atualiza o resumo visual, reutilizando uma validação já calculada."""
+        val = validation if validation is not None else inspect_mapping(self.mapping)
+        valid_mark = "[OK] Válido" if val.is_valid else f"[!] {len(val.errors)} erros"
+        name = self.active_alphabet_name
+        limit = 18 if Window.width < dp(600) else 32
+        display_name = name if len(name) <= limit else f"{name[:limit - 3]}..."
+        count = format_count(val.mapped_count, "símbolo", "símbolos")
+        self.header_status.text = f"ATIVO: {display_name}\n{valid_mark} · {count}"
+        self.header_status.color = THEME["emerald"] if val.is_valid else THEME["crimson"]
+        self.header_status.shorten = False
+
+    def _on_window_key_down(self, _window, key, _scancode, _codepoint, modifiers):
+        """Ctrl+1…4 evita atalhos globais do SO e Ctrl+C/V/X/A dos campos."""
+        screens = {49: "editor", 50: "encrypt", 51: "decrypt", 52: "vault"}
+        if key in screens and "ctrl" in modifiers:
+            self.switch_screen(screens[key])
+            return True
+        if key == 115 and "ctrl" in modifiers:  # Ctrl+S
+            self._manual_save_notification = True
+            if self.flush_autosave(show_errors=False, wait=False):
+                self._manual_save_notification = False
+                self.notify("Edições guardadas")
+            elif self._autosave_pending:
+                self.notify("A guardar edições em segundo plano")
+            else:
+                self._manual_save_notification = False
+                self.notify("Não foi possível guardar as edições", error=True)
+            return True
+        return False
+
+    def notify(self, message: str, error: bool = False):
+        """Mostra feedback não modal, sem exigir mais um toque do utilizador."""
+        if not hasattr(self, "feedback_label"):
+            return
+        if self._feedback_event is not None:
+            self._feedback_event.cancel()
+        self.feedback_label.text = message
+        self.feedback_label.color = THEME["crimson" if error else "emerald"]
+        if self.root is not None:
+            show_toast(message, kind="error" if error else "success")
+
+        def _reset(_dt):
+            self._feedback_event = None
+            self.feedback_label.text = ""
+            self.feedback_label.color = THEME["text_secondary"]
+
+        self._feedback_event = Clock.schedule_once(_reset, 2.4)
+
+    @staticmethod
+    def _copy_collection(collection):
+        return {name: dict(values) for name, values in collection.items()}
+
+    def _sync_active_collection(self) -> bool:
+        if self.active_alphabet_name not in self.saved_alphabets:
+            return False
+        self.saved_alphabets[self.active_alphabet_name] = dict(self.mapping)
+        self.saved_guesses[self.active_alphabet_name] = dict(self.guesses)
+        return True
+
+    def _snapshot_state(self):
+        return {
+            "saved_alphabets": self._copy_collection(self.saved_alphabets),
+            "saved_guesses": self._copy_collection(self.saved_guesses),
+            "active": self.active_alphabet_name,
+            "mapping": dict(self.mapping),
+            "guesses": dict(self.guesses),
+            "dirty": self._dirty,
+            "revision": self._state_revision,
+        }
+
+    def _restore_state(self, snapshot):
+        self._cancel_autosave()
+        self.saved_alphabets = self._copy_collection(snapshot["saved_alphabets"])
+        self.saved_guesses = self._copy_collection(snapshot["saved_guesses"])
+        self.active_alphabet_name = snapshot["active"]
+        self.mapping = dict(snapshot["mapping"])
+        self.guesses = dict(snapshot["guesses"])
+        self._dirty = snapshot["dirty"]
+        self._state_revision = snapshot["revision"]
+        if self._dirty and not self._stopping:
+            self.schedule_autosave(_increment=False)
+
+    def _cancel_autosave(self):
+        if self._autosave_event is not None:
+            self._autosave_event.cancel()
+            self._autosave_event = None
+
+    def _finish_autosave(self, future: Future, show_errors: bool, reschedule: bool) -> bool:
+        if future is not self._autosave_future:
+            return True
+        try:
+            future.result()
+        except Exception as exc:
+            self._autosave_future = None
+            self._dirty = True
+            Logger.exception("Frases Secretas: falha no autosave em segundo plano")
+            permanent = isinstance(
+                exc, (StorageConflictError, UnsupportedStorageVersionError, ValueError)
+            )
+            retryable = isinstance(exc, OSError) and not permanent
+            self._autosave_retryable_failure = retryable
+            retry = reschedule and retryable
+            if retry and not self._stopping:
+                self._cancel_autosave()
+                self._autosave_event = Clock.schedule_once(
+                    self._do_autosave, self._autosave_retry_delay
+                )
+                self._autosave_retry_delay = min(8.0, self._autosave_retry_delay * 2)
+            if show_errors and self.root and not self._stopping and not self._autosave_error_active:
+                if retry:
+                    self.notify("Falha ao guardar; haverá uma nova tentativa automática", error=True)
+                else:
+                    show_info_dialog("Erro de Persistência", f"Não foi possível salvar os dados:\n{exc}")
+            self._autosave_error_active = True
+            if not retry:
+                self._manual_save_notification = False
+            return False
+
+        self._autosave_future = None
+        self._autosave_retry_delay = 0.8
+        self._autosave_error_active = False
+        self._autosave_retryable_failure = False
+        if self._autosave_write_revision == self._state_revision:
+            self._dirty = False
+            if (
+                self._manual_save_notification
+                and reschedule
+                and self.root
+                and not self._stopping
+            ):
+                self.notify("Edições guardadas")
+            self._manual_save_notification = False
+        else:
+            self._dirty = True
+            if reschedule and not self._stopping:
+                self.schedule_autosave(_increment=False)
+        return True
+
+    def _autosave_done(self, future: Future):
+        if self._stopping:
+            return
+        Clock.schedule_once(
+            lambda _dt: self._finish_autosave(future, show_errors=True, reschedule=True),
+            0,
+        )
+
+    def _wait_for_autosave(self, show_errors: bool = True, wait: bool = True) -> bool:
+        future = self._autosave_future
+        if future is None:
+            return True
+        if not wait and not future.done():
+            # Nunca bloquear a thread gráfica nem iniciar uma escrita concorrente.
+            self._autosave_pending = True
+            return False
+        return self._finish_autosave(future, show_errors, reschedule=False)
+
+    def flush_autosave(self, show_errors: bool = True, wait: bool = True) -> bool:
+        """Sincroniza ao fechar; no atalho, delega sem bloquear a interface."""
+        self._autosave_pending = False
+        self._cancel_autosave()
+        if not self._wait_for_autosave(show_errors=show_errors, wait=wait):
+            if not wait or not self._autosave_retryable_failure:
+                return False
+            # Pausa/encerramento fazem uma última tentativa síncrona após uma
+            # falha recuperável do worker; erros permanentes continuam bloqueados.
+        self._cancel_autosave()
+        if not self._dirty:
+            return True
+        if not wait:
+            self._do_autosave(0)
+            self._autosave_pending = self._autosave_future is not None
+            return False
+        return self._persist_active(show_errors=show_errors)
+
+    def _persist_active(self, show_errors: bool = True) -> bool:
+        if not self._sync_active_collection():
+            return False
+        return self._persist_to_disk(show_errors=show_errors)
+
+    def switch_screen(self, screen_name: str):
+        """Troca de ecrã sem fsync e sem reconstruir campos desnecessariamente."""
+        self.current_tab = screen_name
+        self.screen_manager.current = screen_name
+        for tab_id, btn in self.nav_buttons.items():
+            btn.set_variant("tab_active" if tab_id == screen_name else "secondary")
+
+        if screen_name == "editor":
+            self.editor_screen.update_validation()
+        elif screen_name == "encrypt":
+            self.encrypt_screen.encrypt_now()
+        elif screen_name == "decrypt":
+            self.decrypt_screen.refresh_from_controller()
+        elif screen_name == "vault":
+            self.vault_screen.refresh_list()
+
+    # ----------------- Ações do Alfabeto (Editor) -----------------
+    def set_symbol_token(self, char: str, token: str):
+        """Atualiza uma correspondência sem bloquear a digitação com disco."""
+        value = token.strip()
+        if value:
+            if self.mapping.get(char) == value:
+                return
+            self.mapping[char] = value
+        else:
+            if char not in self.mapping:
+                return
+            self.mapping.pop(char, None)
+
+        validation = self.editor_screen.update_validation()
+        self.update_header_status(validation)
+        self.schedule_autosave()
+
+    def set_guess(self, token: str, value: str):
+        """Mantém uma única fonte de verdade para os palpites manuais."""
+        if value:
+            if self.guesses.get(token) == value:
+                return
+            self.guesses[token] = value
+        else:
+            if token not in self.guesses:
+                return
+            self.guesses.pop(token, None)
+        self.schedule_autosave()
+
+    def set_guesses(self, values: Dict[str, str]) -> bool:
+        """Atualiza palpites em lote com uma única revisão de autosave."""
+        clean = {token: value for token, value in values.items() if token and value}
+        if clean == self.guesses:
+            return False
+        self.guesses = clean
+        self.schedule_autosave()
+        return True
+
+    def clear_guesses(self):
+        if not self.guesses:
+            return
+        self.guesses = {}
+        self.schedule_autosave()
+
+    def remove_symbol(self, char: str) -> bool:
+        """Remove um caractere personalizado com rollback se o disco falhar."""
+        if char not in self.mapping:
+            return True
+        candidate = dict(self.mapping)
+        candidate.pop(char, None)
+        return self._commit_mapping(candidate)
+
+    def schedule_autosave(self, _increment: bool = True):
+        """Debounce de salvamento; cada edição invalida o snapshot anterior."""
+        if _increment:
+            self._state_revision += 1
+            self._autosave_retry_delay = 0.8
+            self._autosave_error_active = False
+        self._dirty = True
+        self._cancel_autosave()
+        if not self._stopping:
+            self._autosave_event = Clock.schedule_once(self._do_autosave, 0.8)
+
+    def _do_autosave(self, _dt):
+        self._autosave_event = None
+        if not self._dirty or self._autosave_future is not None or not self.repository:
+            return
+        if not self._sync_active_collection():
+            return
+
+        saved = self._copy_collection(self.saved_alphabets)
+        guesses = self._copy_collection(self.saved_guesses)
+        active = self.active_alphabet_name
+        self._autosave_write_revision = self._state_revision
+        if self._write_executor is None:
+            self._write_executor = ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="frases-autosave"
+            )
+        self._autosave_future = self._write_executor.submit(
+            self.repository.save, saved, active, guesses
+        )
+        self._autosave_future.add_done_callback(self._autosave_done)
+
+    def _persist_to_disk(self, show_errors: bool = True, allow_unsupported: bool = False) -> bool:
+        """Devolve sucesso real para impedir mensagens de falso sucesso."""
+        if not self.repository:
+            return False
+        try:
+            self.repository.save(
+                self._copy_collection(self.saved_alphabets),
+                self.active_alphabet_name,
+                self._copy_collection(self.saved_guesses),
+                allow_unsupported=allow_unsupported,
+            )
+        except Exception as exc:
+            Logger.exception("Frases Secretas: falha ao gravar dados locais")
+            if show_errors and self.root:
+                show_info_dialog("Erro de Persistência", f"Não foi possível salvar os dados:\n{exc}")
+            return False
+        self._dirty = False
+        self._autosave_retry_delay = 0.8
+        self._autosave_error_active = False
+        self._autosave_retryable_failure = False
+        self._manual_save_notification = False
+        return True
+
+    def _begin_mutation(self):
+        """Exige worker concluído e prepara uma mutação de uma única gravação."""
+        self._cancel_autosave()
+        if not self._wait_for_autosave(show_errors=False, wait=False):
+            return None
+        snapshot = self._snapshot_state()
+        self._sync_active_collection()
+        return snapshot
+
+    def _commit_mapping(self, candidate: Dict[str, str]) -> bool:
+        snapshot = self._begin_mutation()
+        if snapshot is None:
+            self.notify("Não foi possível guardar a gravação anterior", error=True)
+            return False
+        self.mapping = dict(candidate)
+        self._dirty = True
+        success = self._persist_active(show_errors=False)
+        if not success:
+            self._restore_state(snapshot)
+            self.notify("Não foi possível guardar; a alteração foi revertida", error=True)
+        self._refresh_after_alphabet_change(mapping_changed=True)
+        return success
+
+    def randomize_alphabet(self) -> bool:
+        """Gera um alfabeto secreto aleatório com tokens únicos."""
+        chars = list(dict.fromkeys(BASE_CHARS + list(self.mapping.keys())))
+        if self._commit_mapping(generate_random_mapping(chars)):
+            self.notify("Alfabeto aleatório gerado e guardado")
+            return True
+        return False
+
+    def reset_normal_alphabet(self) -> bool:
+        """Restaura o mapeamento identidade 1:1."""
+        chars = list(dict.fromkeys(BASE_CHARS + list(self.mapping.keys())))
+        if self._commit_mapping(generate_identity_mapping(chars)):
+            self.notify("Alfabeto normal reposto e guardado")
+            return True
+        return False
+
+    def apply_caesar_alphabet(self, shift: int = 3) -> bool:
+        """Aplica cifra de César com deslocamento configurável."""
+        chars = list(dict.fromkeys(BASE_CHARS + list(self.mapping.keys())))
+        if self._commit_mapping(generate_caesar_mapping(shift=shift, chars=chars)):
+            label = "ROT-13" if shift == 13 else f"César (+{shift})"
+            self.notify(f"Modelo {label} aplicado e guardado")
+            return True
+        return False
+
+    def apply_atbash_alphabet(self) -> bool:
+        """Aplica cifra Atbash (espelhamento A<->Z, 0<->9)."""
+        chars = list(dict.fromkeys(BASE_CHARS + list(self.mapping.keys())))
+        if self._commit_mapping(generate_atbash_mapping(chars=chars)):
+            self.notify("Modelo Atbash (A<->Z) aplicado e guardado")
+            return True
+        return False
+
+    def invert_current_alphabet(self) -> bool:
+        """Inverte correspondências apenas se o resultado continuar válido."""
+        inverted = invert_mapping(self.mapping)
+        if inverted is None:
+            validation = inspect_mapping(self.mapping)
+            message = (
+                "O alfabeto contém conflitos ou repetições. Corrija-os antes de inverter."
+                if not validation.is_valid
+                else "A inversão criaria tokens incompatíveis com o formato, como um espaço. "
+                "Para ler mensagens com este alfabeto, use a decifragem automática."
+            )
+            show_info_dialog("Não Foi Possível Inverter", message)
+            return False
+        if self._commit_mapping(inverted):
+            self.notify("Alfabeto invertido e guardado")
+            return True
+        return False
+
+    def clear_current_alphabet(self) -> bool:
+        """Limpa todos os tokens do alfabeto ativo com rollback em falhas."""
+        return self._commit_mapping({})
+
+    # ----------------- Ações de Cifragem e Decifragem -----------------
+    def get_mapping_error(self) -> Optional[str]:
+        validation = inspect_mapping(self.mapping)
+        if validation.is_valid:
+            return None
+        return f"Corrija o alfabeto ativo no separador 'Alfabeto': {validation.summary}"
+
+    def run_encryption(self, text: str, remove_accents: bool = False) -> str:
+        error = self.get_mapping_error()
+        if error:
+            return error
+        return encrypt_text_with_mapping(self.mapping, text, remove_accents=remove_accents)
+
+    def run_decryption_mode_a(self, text: str) -> str:
+        error = self.get_mapping_error()
+        if error:
+            return error
+        reverse = {str(v).strip(): str(k) for k, v in self.mapping.items() if str(v).strip()}
+        return decrypt_text_with_mapping(text, reverse)
+
+    def run_decryption_mode_b(self, text: str, guesses: Dict[str, str]) -> str:
+        reverse = {t: val for t, val in guesses.items() if val}
+        return decrypt_text_with_mapping(text, reverse)
+
+    def transfer_to_decrypt(self, encrypted_text: str):
+        """Transfere o resultado cifrado para a tela de decifragem e troca de aba."""
+        self.decrypt_source_text = encrypted_text
+        # A mudança de separador faz o único refresh/decifragem necessário.
+        self.switch_screen("decrypt")
+
+    # ----------------- Ações do Cofre (Vault) -----------------
+    def _refresh_after_alphabet_change(self, mapping_changed: bool = True):
+        self.update_header_status()
+        if mapping_changed:
+            self.editor_screen.refresh_all()
+            self.encrypt_screen.encrypt_now()
+        self.decrypt_screen.refresh_from_controller()
+
+    @staticmethod
+    def _validate_alphabet_name(name: str) -> Optional[str]:
+        if not name:
+            return "Escreva um nome para o alfabeto."
+        if len(name) > 80:
+            return "O nome do alfabeto deve ter no máximo 80 caracteres."
+        return None
+
+    def _rollback_mutation(self, snapshot, message: str) -> str:
+        self._restore_state(snapshot)
+        self._refresh_after_alphabet_change(mapping_changed=True)
+        return message
+
+    def save_named_alphabet(self, name: str) -> Optional[str]:
+        name = name.strip()
+        name_error = self._validate_alphabet_name(name)
+        if name_error:
+            return name_error
+        validation = inspect_mapping(self.mapping)
+        if not validation.is_valid:
+            return f"Não é possível salvar um alfabeto com erros:\n{validation.summary}"
+
+        snapshot = self._begin_mutation()
+        if snapshot is None:
+            return "Não foi possível gravar as edições atuais. Verifique o armazenamento."
+        self.active_alphabet_name = name
+        self.saved_alphabets[name] = dict(self.mapping)
+        self.saved_guesses[name] = dict(self.guesses)
+        self._dirty = True
+        if not self._persist_to_disk(show_errors=False):
+            return self._rollback_mutation(
+                snapshot,
+                "Não foi possível gravar o alfabeto. Nada foi alterado; tente novamente.",
+            )
+        self._refresh_after_alphabet_change(mapping_changed=False)
+        return None
+
+    def load_alphabet(self, name: str) -> Optional[str]:
+        if name not in self.saved_alphabets:
+            return "O alfabeto escolhido já não existe."
+        if name == self.active_alphabet_name:
+            return None
+
+        snapshot = self._begin_mutation()
+        if snapshot is None:
+            return "Não foi possível concluir a gravação anterior antes de trocar de alfabeto."
+        self.active_alphabet_name = name
+        self.mapping = dict(self.saved_alphabets[name])
+        self.guesses = dict(self.saved_guesses.get(name, {}))
+        self._dirty = True
+        if not self._persist_to_disk(show_errors=False):
+            return self._rollback_mutation(
+                snapshot, "Não foi possível ativar o alfabeto. A seleção anterior foi mantida."
+            )
+        self._refresh_after_alphabet_change(mapping_changed=True)
+        return None
+
+    def rename_alphabet(self, old_name: str, new_name: str) -> Optional[str]:
+        if old_name not in self.saved_alphabets:
+            return "O alfabeto que tentou renomear já não existe."
+        new_name = new_name.strip()
+        name_error = self._validate_alphabet_name(new_name)
+        if name_error:
+            return name_error
+        if new_name == old_name:
+            return None
+        if new_name in self.saved_alphabets:
+            return f'Já existe um alfabeto com o nome "{new_name}".'
+
+        snapshot = self._begin_mutation()
+        if snapshot is None:
+            return "Não foi possível concluir a gravação anterior antes de renomear."
+        self.saved_alphabets[new_name] = self.saved_alphabets.pop(old_name)
+        self.saved_guesses[new_name] = self.saved_guesses.pop(old_name, {})
+        if self.active_alphabet_name == old_name:
+            self.active_alphabet_name = new_name
+        self._dirty = True
+        if not self._persist_to_disk(show_errors=False):
+            return self._rollback_mutation(
+                snapshot, "Não foi possível gravar o novo nome. O nome anterior foi mantido."
+            )
+        self._refresh_after_alphabet_change(mapping_changed=False)
+        return None
+
+    def delete_alphabet(self, name: str) -> Optional[str]:
+        if name not in self.saved_alphabets:
+            return "O alfabeto que tentou apagar já não existe."
+        if len(self.saved_alphabets) <= 1:
+            return "Mantenha pelo menos um alfabeto guardado."
+
+        snapshot = self._begin_mutation()
+        if snapshot is None:
+            return "Não foi possível concluir a gravação anterior antes de apagar."
+        self.saved_alphabets.pop(name)
+        self.saved_guesses.pop(name, None)
+        mapping_changed = self.active_alphabet_name == name
+        if mapping_changed:
+            self.active_alphabet_name = next(iter(self.saved_alphabets))
+            self.mapping = dict(self.saved_alphabets[self.active_alphabet_name])
+            self.guesses = dict(self.saved_guesses.get(self.active_alphabet_name, {}))
+        self._dirty = True
+        if not self._persist_to_disk(show_errors=False):
+            return self._rollback_mutation(
+                snapshot, "Não foi possível gravar a remoção. O alfabeto foi mantido."
+            )
+        self._refresh_after_alphabet_change(mapping_changed=mapping_changed)
+        return None
+
+    def export_active_json(self) -> str:
+        return AlphabetRepository.export_json(self.active_alphabet_name, self.mapping)
+
+    def export_alphabet_json(self, name: str) -> str:
+        mapping = self.mapping if name == self.active_alphabet_name else self.saved_alphabets.get(name, {})
+        return AlphabetRepository.export_json(name, mapping)
+
+    def export_full_backup_json(self) -> str:
+        saved = self._copy_collection(self.saved_alphabets)
+        saved[self.active_alphabet_name] = dict(self.mapping)
+        guesses = self._copy_collection(self.saved_guesses)
+        guesses[self.active_alphabet_name] = dict(self.guesses)
+        return AlphabetRepository.export_full_backup(saved, self.active_alphabet_name, guesses)
+
+    def _unique_alphabet_name(self, base_name: str) -> str:
+        suffix = 1
+        while True:
+            suffix_text = "" if suffix == 1 else f" ({suffix})"
+            name = f"{base_name[:80 - len(suffix_text)]}{suffix_text}"
+            if name not in self.saved_alphabets:
+                return name
+            suffix += 1
+
+    def import_json_alphabet(self, raw_json: str) -> Optional[str]:
+        try:
+            name, mapping = AlphabetRepository.import_json(raw_json)
+        except Exception as exc:
+            return str(exc)
+
+        snapshot = self._begin_mutation()
+        if snapshot is None:
+            return "Não foi possível concluir a gravação anterior antes da importação."
+        name = self._unique_alphabet_name(name)
+        self.active_alphabet_name = name
+        self.mapping = mapping
+        self.guesses = {}
+        self.saved_alphabets[name] = dict(mapping)
+        self.saved_guesses[name] = {}
+        self._dirty = True
+        if not self._persist_to_disk(show_errors=False):
+            return self._rollback_mutation(
+                snapshot, "O JSON é válido, mas não foi possível gravar. Nada foi importado."
+            )
+        self._refresh_after_alphabet_change(mapping_changed=True)
+        return None
+
+    def restore_full_backup_json(self, raw_json: str) -> Optional[str]:
+        try:
+            saved, active, guesses = AlphabetRepository.import_full_backup_data(raw_json)
+        except Exception as exc:
+            return str(exc)
+
+        self._cancel_autosave()
+        future = self._autosave_future
+        if future is not None and not future.done():
+            self._autosave_pending = True
+            return (
+                "Uma gravação automática ainda está em curso. "
+                "Tente restaurar novamente dentro de instantes."
+            )
+        # Após a conclusão, restaurar é explícito mesmo se o autosave antigo falhou.
+        self._wait_for_autosave(show_errors=False, wait=False)
+        snapshot = self._snapshot_state()
+        self.saved_alphabets = saved
+        self.saved_guesses = guesses
+        self.active_alphabet_name = active
+        self.mapping = dict(saved[active])
+        self.guesses = dict(guesses.get(active, {}))
+        self._dirty = True
+        if not self._persist_to_disk(show_errors=False, allow_unsupported=True):
+            return self._rollback_mutation(
+                snapshot, "O backup é válido, mas não foi possível gravá-lo. Nada foi substituído."
+            )
+        self._refresh_after_alphabet_change(mapping_changed=True)
+        return None
+
+    def on_pause(self):
+        """Android pode encerrar o processo sem chamar on_stop."""
+        self.flush_autosave(show_errors=False)
+        return True
+
+    def on_stop(self):
+        """Cancela callbacks, grava a edição final e encerra o único worker."""
+        self._stopping = True
+        self._cancel_autosave()
+        if self._feedback_event is not None:
+            self._feedback_event.cancel()
+            self._feedback_event = None
+        for screen in (self.encrypt_screen, self.decrypt_screen):
+            cancel_pending = getattr(screen, "cancel_pending", None)
+            if cancel_pending:
+                cancel_pending()
+        self.flush_autosave(show_errors=False)
+        if self._write_executor is not None:
+            self._write_executor.shutdown(wait=True)
+            self._write_executor = None
+        for screen in (self.editor_screen, self.decrypt_screen, self.vault_screen):
+            Window.unbind(width=screen._on_window_width)
+        Window.unbind(on_key_down=self._on_window_key_down)
+        Window.unbind(width=self._on_window_width)
+
+
+if __name__ == "__main__":
+    FrasesSecretasApp().run()

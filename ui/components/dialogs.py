@@ -1,0 +1,298 @@
+"""Diálogos, modais sem borda dupla e notificações Toast para o Frases Secretas."""
+from typing import Callable, Optional
+from kivy.clock import Clock
+from kivy.core.clipboard import Clipboard
+from kivy.core.window import Window
+from kivy.metrics import dp
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.gridlayout import GridLayout
+from kivy.uix.modalview import ModalView
+from kivy.uix.popup import Popup
+from kivy.uix.scrollview import ScrollView
+from kivy.uix.widget import Widget
+
+from ui.components.buttons import AppButton
+from ui.components.inputs import AppTextInput
+from ui.theme import THEME, apply_surface, make_label
+
+
+class AppPopup(Popup):
+    """Popup estilizado sem moldura dupla e com ajuste responsivo ao ecrã."""
+
+    def __init__(self, on_escape: Optional[Callable[[], None]] = None, **kwargs):
+        self._on_escape = on_escape
+        self._desired_height = kwargs.get("height", dp(240))
+        kwargs.setdefault("title_color", THEME["text_primary"])
+        kwargs.setdefault("title_size", dp(15))
+        kwargs.setdefault("separator_color", THEME["border"])
+        kwargs.setdefault("background", "")
+        kwargs.setdefault("background_color", (0, 0, 0, 0))
+        kwargs.setdefault("overlay_color", (0, 0, 0, 0.72))
+        super().__init__(**kwargs)
+        self.bind(on_open=self._bind_window_events, on_dismiss=self._unbind_window_events)
+
+    def _bind_window_events(self, *_args):
+        Window.bind(size=self._on_window_size, on_key_down=self._on_window_key_down)
+        self._on_window_size()
+
+    def _unbind_window_events(self, *_args):
+        Window.unbind(size=self._on_window_size, on_key_down=self._on_window_key_down)
+
+    def _on_window_size(self, *_args):
+        if self.size_hint_y is None:
+            max_h = max(dp(140), Window.height - dp(24))
+            self.height = min(self._desired_height, max_h)
+            self.center_y = Window.height / 2
+
+    def _on_window_key_down(self, _window, key, _scancode, _codepoint, _modifiers):
+        if key == 27:  # Escape
+            self.dismiss()
+            if self._on_escape:
+                self._on_escape()
+            return True
+        return False
+
+_active_toast: Optional[BoxLayout] = None
+_active_toast_event = None
+
+
+def show_toast(message: str, kind: str = "success", duration: float = 2.2) -> None:
+    """Exibe uma notificação flutuante não-bloqueante no canto inferior da janela."""
+    global _active_toast, _active_toast_event
+
+    if _active_toast_event is not None:
+        _active_toast_event.cancel()
+        _active_toast_event = None
+    if _active_toast is not None and _active_toast.parent is not None:
+        _active_toast.parent.remove_widget(_active_toast)
+        _active_toast = None
+
+    if kind == "error":
+        outline = THEME["crimson"]
+        text_col = THEME["crimson"]
+    elif kind == "info":
+        outline = THEME["indigo"]
+        text_col = THEME["text_primary"]
+    else:
+        outline = THEME["emerald"]
+        text_col = THEME["emerald"]
+
+    toast_w = min(dp(420), max(dp(240), Window.width - dp(32)))
+    toast = BoxLayout(
+        size_hint=(None, None),
+        size=(toast_w, dp(42)),
+        padding=[dp(14), dp(8)],
+        pos=(max(dp(16), Window.width - toast_w - dp(16)), dp(18)),
+    )
+    apply_surface(toast, THEME["bg_elevated"], radius=10, outline_color=outline, outline_width=1.2)
+    lbl = make_label(message, height=26, color=text_col, font_size=12, bold=True, halign="center")
+    toast.add_widget(lbl)
+
+    try:
+        Window.add_widget(toast)
+    except Exception:
+        return
+
+    _active_toast = toast
+
+    def _dismiss(_dt):
+        global _active_toast, _active_toast_event
+        if toast.parent is not None:
+            toast.parent.remove_widget(toast)
+        if _active_toast is toast:
+            _active_toast = None
+        _active_toast_event = None
+
+    _active_toast_event = Clock.schedule_once(_dismiss, duration)
+
+
+def _create_modal(title: str, width_ratio: float = 0.85, height: float = 220):
+    """Cria ModalView limpa com card arredondado e cabeçalho interno sem borda dupla."""
+    modal = ModalView(
+        size_hint=(width_ratio, None),
+        height=dp(height),
+        background="",
+        background_color=(0, 0, 0, 0),
+        overlay_color=(0, 0, 0, 0.72),
+        auto_dismiss=True,
+    )
+    card = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(12))
+    apply_surface(card, THEME["bg_surface"], radius=12, outline_color=THEME["border"], outline_width=1.1)
+
+    header = BoxLayout(size_hint_y=None, height=dp(30), spacing=dp(8))
+    header.add_widget(make_label(title, height=30, color=THEME["text_primary"], font_size=15, bold=True))
+    card.add_widget(header)
+
+    divider = Widget(size_hint_y=None, height=dp(1))
+    apply_surface(divider, THEME["border"], radius=0)
+    card.add_widget(divider)
+
+    modal.add_widget(card)
+    return modal, card
+
+
+def show_info_dialog(title: str, message: str, on_close: Optional[Callable[[], None]] = None) -> AppPopup:
+    """Exibe um diálogo informativo moderno com botão de confirmação."""
+    box = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(12))
+    apply_surface(box, THEME["bg_surface"], radius=12, outline_color=THEME["border"])
+
+    scroll = ScrollView(bar_width=dp(4), scroll_type=["bars", "content"])
+    lbl = make_label(message, height=None, color=THEME["text_primary"], font_size=13, halign="center")
+    lbl.bind(texture_size=lambda inst, val: setattr(inst, "height", max(dp(40), val[1] + dp(8))))
+    scroll.add_widget(lbl)
+    box.add_widget(scroll)
+
+    close_btn = AppButton(text="Entendido", variant="primary", height=48, font_size=13)
+    popup = AppPopup(
+        title=title,
+        content=box,
+        size_hint=(0.85, None),
+        height=dp(240),
+        on_escape=on_close,
+    )
+
+    def _dismiss(*_):
+        popup.dismiss()
+        if on_close:
+            on_close()
+
+    close_btn.bind(on_release=_dismiss)
+    box.add_widget(close_btn)
+    popup.open()
+    return popup
+
+
+def show_confirm_dialog(
+    title: str,
+    message: str,
+    on_confirm: Callable[[], None],
+    confirm_text: str = "Confirmar",
+    is_danger: bool = False,
+) -> ModalView:
+    """Exibe um diálogo modal de confirmação com opções de Cancelar e Confirmar."""
+    modal, card = _create_modal(title, width_ratio=0.82, height=225)
+
+    lbl = make_label(message, height=None, color=THEME["text_primary"], font_size=13, halign="center")
+    card.add_widget(lbl)
+
+    actions = GridLayout(cols=2, size_hint_y=None, height=dp(42), spacing=dp(10))
+    cancel_btn = AppButton(text="Cancelar", variant="secondary", height=42, font_size=12)
+    confirm_btn = AppButton(
+        text=confirm_text,
+        variant="danger" if is_danger else "primary",
+        height=42,
+        font_size=12,
+    )
+
+    cancel_btn.bind(on_release=lambda *_: modal.dismiss())
+
+    def _do_confirm(*_):
+        modal.dismiss()
+        on_confirm()
+
+    confirm_btn.bind(on_release=_do_confirm)
+    actions.add_widget(cancel_btn)
+    actions.add_widget(confirm_btn)
+    card.add_widget(actions)
+
+    modal.open()
+    return modal
+
+
+def show_input_dialog(
+    title: str,
+    prompt: str,
+    default_text: str,
+    on_confirm: Callable[[str], Optional[str]],
+    confirm_text: str = "Salvar",
+    hint: str = "Escreva aqui...",
+) -> ModalView:
+    """Exibe um diálogo modal para entrada de texto com validação inline."""
+    modal, card = _create_modal(title, width_ratio=0.82, height=255)
+
+    if prompt:
+        card.add_widget(make_label(prompt, height=22, color=THEME["text_secondary"], font_size=12))
+
+    text_field = AppTextInput(text=default_text, hint=hint, multiline=False, height=42)
+    card.add_widget(text_field)
+
+    error_label = make_label("", height=20, color=THEME["crimson"], font_size=11)
+    card.add_widget(error_label)
+
+    actions = GridLayout(cols=2, size_hint_y=None, height=dp(42), spacing=dp(10))
+    cancel_btn = AppButton(text="Cancelar", variant="secondary", height=42, font_size=12)
+    confirm_btn = AppButton(text=confirm_text, variant="primary", height=42, font_size=12)
+
+    cancel_btn.bind(on_release=lambda *_: modal.dismiss())
+
+    def _submit(*_):
+        val = text_field.text.strip()
+        err = on_confirm(val)
+        if err:
+            error_label.text = str(err)
+            text_field.set_error_state(True)
+            return
+        modal.dismiss()
+
+    text_field.bind(on_text_validate=_submit)
+    confirm_btn.bind(on_release=_submit)
+    actions.add_widget(cancel_btn)
+    actions.add_widget(confirm_btn)
+    card.add_widget(actions)
+
+    modal.open()
+    Clock.schedule_once(lambda _dt: setattr(text_field, "focus", True), 0.1)
+    return modal
+
+
+def show_json_dialog(
+    title: str,
+    initial_text: str = "",
+    mode: str = "export",
+    on_import: Optional[Callable[[str], None]] = None,
+) -> ModalView:
+    """Exibe o diálogo modal para importação ou exportação de JSON com suporte à área de transferência."""
+    modal, card = _create_modal(title, width_ratio=0.90, height=430)
+
+    editor = AppTextInput(
+        text=initial_text,
+        hint="Cole aqui o conteúdo JSON do alfabeto..." if mode == "import" else "",
+        multiline=True,
+        height=dp(260),
+        readonly=(mode == "export"),
+    )
+    card.add_widget(editor)
+
+    actions = GridLayout(cols=2, size_hint_y=None, height=dp(44), spacing=dp(8))
+
+    if mode == "export":
+        copy_btn = AppButton(text="Copiar JSON", icon_name="copy", variant="primary", height=44, font_size=12)
+
+        def _copy(*_):
+            try:
+                Clipboard.copy(editor.text)
+                show_toast("JSON copiado para a área de transferência!")
+            except Exception as e:
+                show_info_dialog("Erro", f"Não foi possível acessar a área de transferência: {e}")
+            modal.dismiss()
+
+        copy_btn.bind(on_release=_copy)
+        actions.add_widget(copy_btn)
+    else:
+        import_btn = AppButton(text="Importar e Ativar", variant="primary", height=44, font_size=12)
+
+        def _import(*_):
+            if on_import:
+                on_import(editor.text)
+            modal.dismiss()
+
+        import_btn.bind(on_release=_import)
+        actions.add_widget(import_btn)
+
+    close_btn = AppButton(text="Fechar", variant="secondary", height=44, font_size=12)
+    close_btn.bind(on_release=lambda *_: modal.dismiss())
+    actions.add_widget(close_btn)
+
+    card.add_widget(actions)
+    modal.open()
+    return modal

@@ -1,0 +1,740 @@
+"""Testes de integração Kivy; ativar com FRASES_TEST_UI=1 num ambiente com display."""
+import os
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+UI_ENABLED = os.environ.get("FRASES_TEST_UI") == "1"
+if UI_ENABLED:
+    from kivy.metrics import dp
+
+    import main
+
+
+@unittest.skipUnless(UI_ENABLED, "Defina FRASES_TEST_UI=1 para executar a integração Kivy")
+class KivyIntegrationRegressions(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp_dir.name) / "ui-data.json"
+        test_case = self
+
+        class TestableApp(main.FrasesSecretasApp):
+            @property
+            def storage_file_path(self):
+                return test_case.path
+
+        self.app = TestableApp()
+        self.app.root = self.app.build()
+        self.app._initial_sync()
+        self.info_dialogs = []
+        self.original_dialog = main.show_info_dialog
+        main.show_info_dialog = lambda title, message, **kwargs: self.info_dialogs.append((title, message))
+
+    def tearDown(self):
+        main.show_info_dialog = self.original_dialog
+        self.app.on_stop()
+        self.temp_dir.cleanup()
+
+    def test_typing_uses_one_debounced_write(self):
+        self.app.repository.save = Mock(wraps=self.app.repository.save)
+        self.app.set_symbol_token("A", "Z")
+        self.assertEqual(self.app.repository.save.call_count, 0)
+        self.assertTrue(self.app._dirty)
+        self.assertTrue(self.app.flush_autosave())
+        self.assertEqual(self.app.repository.save.call_count, 1)
+        self.app.flush_autosave()
+        self.assertEqual(self.app.repository.save.call_count, 1)
+
+    def test_validation_does_not_rebuild_or_defocus_fields(self):
+        field = self.app.editor_screen.editor_fields["A"]
+        field.focus = True
+        self.app.set_symbol_token("B", "A")
+        self.assertIs(self.app.editor_screen.editor_fields["A"], field)
+        self.assertTrue(field.focus)
+        self.assertTrue(field.has_error)
+        self.assertTrue(self.app.editor_screen.editor_fields["B"].has_error)
+        field.focus = False
+        self.assertTrue(field.has_error)
+        self.app.set_symbol_token("B", "B")
+        self.assertFalse(field.has_error)
+
+    def test_guesses_survive_save_load_rename_and_delete(self):
+        self.app.set_guess("X", "A")
+        self.assertIsNone(self.app.save_named_alphabet("Um"))
+        self.app.set_guess("Y", "B")
+        self.assertTrue(self.app.flush_autosave())
+        self.assertIsNone(self.app.save_named_alphabet("Dois"))
+        self.app.clear_guesses()
+        self.assertTrue(self.app.flush_autosave())
+
+        self.assertIsNone(self.app.load_alphabet("Um"))
+        self.assertEqual(self.app.guesses, {"X": "A", "Y": "B"})
+        self.assertIsNone(self.app.rename_alphabet("Um", "Renomeado"))
+        self.assertNotIn("Um", self.app.saved_guesses)
+        self.assertEqual(self.app.saved_guesses["Renomeado"]["Y"], "B")
+        self.assertIsNone(self.app.delete_alphabet("Renomeado"))
+        self.assertEqual(self.app.active_alphabet_name, "Cifra inicial")
+        self.assertEqual(self.app.guesses, self.app.saved_guesses["Cifra inicial"])
+
+        reloaded = main.AlphabetRepository(self.path)
+        _, active = reloaded.load()
+        self.assertEqual(active, "Cifra inicial")
+        self.assertNotIn("Renomeado", reloaded.saved_guesses)
+
+    def test_decrypt_refreshes_name_and_guesses_after_activation(self):
+        self.app.save_named_alphabet("Primeiro")
+        self.app.set_guess("X", "A")
+        self.app.flush_autosave()
+        self.app.save_named_alphabet("Segundo")
+        self.app.decrypt_screen.switch_mode("B")
+        self.app.load_alphabet("Primeiro")
+        self.assertEqual(self.app.decrypt_screen.guesses, {"X": "A"})
+        self.app.decrypt_screen.switch_mode("A")
+        selector_text = self.app.decrypt_screen.mode_config_box.children[0].text
+        self.assertIn("Primeiro", selector_text)
+
+    def test_import_collision_creates_unique_name(self):
+        original = dict(self.app.mapping)
+        raw = self.app.export_active_json()
+        self.assertIsNone(self.app.import_json_alphabet(raw))
+        self.assertEqual(self.app.active_alphabet_name, "Cifra inicial (2)")
+        self.assertEqual(self.app.saved_alphabets["Cifra inicial"], original)
+
+    def test_failed_save_returns_error_instead_of_success(self):
+        self.app.repository.save = Mock(side_effect=IOError("disco cheio"))
+        error = self.app.save_named_alphabet("Novo")
+        self.assertIsNotNone(error)
+        self.assertIn("Não foi possível", error)
+        self.assertFalse(self.app._dirty)
+        self.assertEqual(self.app.active_alphabet_name, "Cifra inicial")
+        self.assertNotIn("Novo", self.app.saved_alphabets)
+
+    def test_invalid_mapping_clears_result_and_token_count(self):
+        self.app.mapping = {"A": "X", "B": "X"}
+        self.app.encrypt_screen.input_field.text = "ABC"
+        self.app.encrypt_screen.encrypt_now()
+        self.assertEqual(self.app.encrypt_screen.output_field.text, "")
+        self.assertEqual(self.app.encrypt_screen.token_count_label.text, "0 tokens")
+        self.assertTrue(self.app.encrypt_screen.encrypt_error_label.text)
+
+    def test_responsive_layouts_update_without_rebuilding_inputs(self):
+        field = self.app.editor_screen.editor_fields["A"]
+        self.app.editor_screen._on_window_width(None, 500)
+        self.app.vault_screen._on_window_width(None, 500)
+        self.assertEqual(self.app.editor_screen.grid_container.cols, 1)
+        self.assertEqual(self.app.editor_screen.actions_grid.cols, 2)
+        self.assertEqual(self.app.vault_screen.portability_grid.cols, 2)
+        self.assertIs(self.app.editor_screen.editor_fields["A"], field)
+        self.app.editor_screen._on_window_width(None, 900)
+        self.app.vault_screen._on_window_width(None, 900)
+        self.assertEqual(self.app.editor_screen.grid_container.cols, 2)
+        self.assertEqual(self.app.vault_screen.portability_grid.cols, 4)
+
+
+    def test_switching_tabs_does_not_write_or_rebuild_editor(self):
+        self.app.repository.save = Mock(wraps=self.app.repository.save)
+        field = self.app.editor_screen.editor_fields["A"]
+        self.app.set_symbol_token("A", "Z")
+        self.app.switch_screen("encrypt")
+        self.app.switch_screen("editor")
+        self.assertEqual(self.app.repository.save.call_count, 0)
+        self.assertIs(self.app.editor_screen.editor_fields["A"], field)
+        self.assertTrue(self.app._dirty)
+        self.assertTrue(self.app.flush_autosave())
+        self.assertEqual(self.app.repository.save.call_count, 1)
+
+    def test_noop_edits_do_not_schedule_disk_writes(self):
+        self.app.repository.save = Mock(wraps=self.app.repository.save)
+        self.app.set_symbol_token("A", self.app.mapping["A"])
+        self.app.set_guess("X", "")
+        self.app.clear_guesses()
+        self.assertFalse(self.app._dirty)
+        self.assertIsNone(self.app._autosave_event)
+        self.assertEqual(self.app.repository.save.call_count, 0)
+
+    def test_background_autosave_is_nonblocking_and_preserves_latest_edit(self):
+        original_save = self.app.repository.save
+        gate = threading.Event()
+        calls = []
+
+        def slow_save(*args, **kwargs):
+            calls.append((args, kwargs))
+            self.assertTrue(gate.wait(timeout=3))
+            return original_save(*args, **kwargs)
+
+        self.app.repository.save = slow_save
+        self.app.set_symbol_token("A", "Z")
+        started = time.monotonic()
+        self.app._do_autosave(0)
+        self.assertLess(time.monotonic() - started, 0.2)
+        self.app.set_symbol_token("B", "Y")
+        self.assertTrue(self.app._dirty)
+        gate.set()
+        self.assertTrue(self.app.flush_autosave())
+        self.assertGreaterEqual(len(calls), 1)
+        saved, _ = self.app.repository.load()
+        self.assertEqual(saved["Cifra inicial"]["A"], "Z")
+        self.assertEqual(saved["Cifra inicial"]["B"], "Y")
+
+    def test_manual_flush_never_waits_for_a_blocked_worker(self):
+        original_save = self.app.repository.save
+        gate = threading.Event()
+
+        def blocked_save(*args, **kwargs):
+            self.assertTrue(gate.wait(timeout=3))
+            return original_save(*args, **kwargs)
+
+        self.app.repository.save = blocked_save
+        self.app.set_symbol_token("A", "Z")
+        self.app._do_autosave(0)
+        future = self.app._autosave_future
+        started = time.monotonic()
+        self.assertFalse(self.app.flush_autosave(wait=False))
+        self.assertLess(time.monotonic() - started, 0.1)
+        self.assertTrue(self.app._autosave_pending)
+        self.assertIs(self.app._autosave_future, future)
+        gate.set()
+        self.assertTrue(self.app.flush_autosave())
+
+    def test_pause_and_stop_retry_a_transient_worker_failure(self):
+        original_save = self.app.repository.save
+        calls = []
+
+        def flaky_save(*args, **kwargs):
+            calls.append((args, kwargs))
+            if len(calls) in (1, 3):
+                raise IOError("falha recuperável")
+            return original_save(*args, **kwargs)
+
+        self.app.repository.save = flaky_save
+        self.app.set_symbol_token("A", "TOKEN_PAUSE")
+        self.app._do_autosave(0)
+        self.assertTrue(self.app.on_pause())
+        self.assertEqual(len(calls), 2)
+        self.assertFalse(self.app._dirty)
+        saved, _ = self.app.repository.load()
+        self.assertEqual(saved["Cifra inicial"]["A"], "TOKEN_PAUSE")
+
+        self.app.set_symbol_token("A", "TOKEN_STOP")
+        self.app._do_autosave(0)
+        self.app.on_stop()
+        self.assertEqual(len(calls), 4)
+        self.assertFalse(self.app._dirty)
+        saved, _ = self.app.repository.load()
+        self.assertEqual(saved["Cifra inicial"]["A"], "TOKEN_STOP")
+
+    def test_every_failed_vault_operation_rolls_back_model_and_screens(self):
+        self.assertIsNone(self.app.save_named_alphabet("Um"))
+        self.app.set_symbol_token("A", "TOKEN_A")
+        self.assertIsNone(self.app.save_named_alphabet("Dois"))
+        self.app.set_guess("TOKEN_A", "A")
+        self.assertTrue(self.app.flush_autosave())
+        import_raw = self.app.export_active_json()
+        restore_raw = main.AlphabetRepository.export_full_backup(
+            {"Outro": {"A": "Q"}}, "Outro"
+        )
+        before = self.app._snapshot_state()
+        header_before = self.app.header_status.text
+        operations = (
+            lambda: self.app.save_named_alphabet("Terceiro"),
+            lambda: self.app.load_alphabet("Um"),
+            lambda: self.app.rename_alphabet("Dois", "Mudado"),
+            lambda: self.app.delete_alphabet("Um"),
+            lambda: self.app.import_json_alphabet(import_raw),
+            lambda: self.app.restore_full_backup_json(restore_raw),
+        )
+        self.app.repository.save = Mock(side_effect=IOError("disco cheio"))
+        for operation in operations:
+            with self.subTest(operation=operation):
+                error = operation()
+                self.assertIsNotNone(error)
+                current = self.app._snapshot_state()
+                for key in ("saved_alphabets", "saved_guesses", "active", "mapping", "guesses"):
+                    self.assertEqual(current[key], before[key])
+                self.assertFalse(self.app._dirty)
+                self.assertEqual(self.app.header_status.text, header_before)
+                self.assertEqual(self.app.decrypt_screen.guesses, before["guesses"])
+
+    def test_every_mapping_action_persists_the_active_mapping(self):
+        def assert_persisted():
+            active = self.app.active_alphabet_name
+            self.assertEqual(self.app.saved_alphabets[active], self.app.mapping)
+            reloaded = main.AlphabetRepository(self.path)
+            saved, active_on_disk = reloaded.load()
+            self.assertEqual(active_on_disk, active)
+            self.assertEqual(saved[active], self.app.mapping)
+            self.assertFalse(self.app._dirty)
+
+        self.assertTrue(self.app.randomize_alphabet())
+        assert_persisted()
+        self.assertTrue(self.app.reset_normal_alphabet())
+        assert_persisted()
+        self.assertTrue(self.app.clear_current_alphabet())
+        assert_persisted()
+
+        self.app.set_symbol_token("Ç", "Ç")
+        self.assertTrue(self.app.remove_symbol("Ç"))
+        assert_persisted()
+
+        self.app.mapping = {"A": "1", "B": "2"}
+        self.assertTrue(self.app.invert_current_alphabet())
+        self.assertEqual(self.app.mapping, {"1": "A", "2": "B"})
+        assert_persisted()
+
+    def test_failed_mapping_action_restores_fields_and_mapping(self):
+        before = dict(self.app.mapping)
+        self.app.repository.save = Mock(side_effect=IOError("disco cheio"))
+        self.assertFalse(self.app.clear_current_alphabet())
+        self.assertEqual(self.app.mapping, before)
+        self.assertEqual(self.app.editor_screen.editor_fields["A"].text, before["A"])
+        self.assertFalse(self.app._dirty)
+        self.assertIn("Não foi possível guardar", self.app.feedback_label.text)
+        self.assertEqual(self.info_dialogs, [])
+
+    def test_encrypt_debounce_and_transfer_preserve_mixed_case(self):
+        self.app.run_encryption = Mock(wraps=self.app.run_encryption)
+        self.app.encrypt_screen.input_field.text = "Mundo"
+        self.assertEqual(self.app.run_encryption.call_count, 0)
+        self.app.encrypt_screen.encrypt_now()
+        self.assertEqual(self.app.run_encryption.call_count, 1)
+        result = self.app.encrypt_screen.output_field.text
+        self.app.run_decryption_mode_a = Mock(wraps=self.app.run_decryption_mode_a)
+        self.app.transfer_to_decrypt(result)
+        self.assertEqual(self.app.decrypt_screen.decrypted_output.text, "Mundo")
+        self.assertEqual(self.app.run_decryption_mode_a.call_count, 1)
+
+    def test_decrypt_debounce_can_be_flushed_on_demand(self):
+        self.app.run_decryption_mode_a = Mock(wraps=self.app.run_decryption_mode_a)
+        self.app.decrypt_screen.cipher_input.text = "A B"
+        self.assertEqual(self.app.run_decryption_mode_a.call_count, 0)
+        self.app.decrypt_screen.decrypt_now()
+        self.assertEqual(self.app.run_decryption_mode_a.call_count, 1)
+        self.assertEqual(self.app.decrypt_screen.decrypted_output.text, "AB")
+
+    def test_mode_b_paginates_many_unique_tokens(self):
+        self.app.decrypt_screen.switch_mode("B")
+        self.app.decrypt_screen.cipher_input.text = " ".join(f"T{i}" for i in range(95))
+        self.app.decrypt_screen._refresh_guesses(0)
+        self.assertEqual(len(self.app.decrypt_screen.guess_inputs), 40)
+        self.app.decrypt_screen._change_guess_page(1)
+        self.assertEqual(len(self.app.decrypt_screen.guess_inputs), 40)
+        self.assertIn("T40", self.app.decrypt_screen.guess_inputs)
+        self.app.decrypt_screen._change_guess_page(1)
+        self.assertEqual(len(self.app.decrypt_screen.guess_inputs), 15)
+        self.assertIn("T94", self.app.decrypt_screen.guess_inputs)
+
+    def test_primary_touch_targets_are_at_least_48dp(self):
+        targets = list(self.app.nav_buttons.values())
+        targets += list(self.app.editor_screen.actions_grid.children)
+        targets += list(self.app.vault_screen.portability_grid.children)
+        targets += [
+            self.app.encrypt_screen.btn_accents_toggle,
+            self.app.encrypt_screen.btn_paste_input,
+            self.app.encrypt_screen.btn_clear_input,
+            self.app.decrypt_screen.btn_paste_cipher,
+            self.app.decrypt_screen.btn_clear_cipher,
+        ]
+        self.app.decrypt_screen.switch_mode("B")
+        self.app.decrypt_screen.cipher_input.text = "X"
+        self.app.decrypt_screen._refresh_guesses(0)
+        targets.append(self.app.decrypt_screen.btn_suggest_guesses)
+        self.app.vault_screen.refresh_list()
+        for card in self.app.vault_screen.cards_container.children:
+            for child in card.children:
+                if isinstance(child, main.GridLayout):
+                    targets.extend(child.children)
+        for target in targets:
+            with self.subTest(target=target.text):
+                self.assertGreaterEqual(target.height, dp(48))
+
+    def test_keyboard_shortcuts_switch_tabs_and_flush(self):
+        self.assertTrue(self.app._on_window_key_down(None, 50, 0, None, ["ctrl"]))
+        self.assertEqual(self.app.current_tab, "encrypt")
+        self.assertTrue(self.app._on_window_key_down(None, 52, 0, None, ["ctrl"]))
+        self.assertEqual(self.app.current_tab, "vault")
+        self.app.repository.save = Mock(wraps=self.app.repository.save)
+        self.app.set_symbol_token("A", "Z")
+        self.assertTrue(self.app._on_window_key_down(None, 115, 0, None, ["ctrl"]))
+        future = self.app._autosave_future
+        self.assertIsNotNone(future)
+        self.assertTrue(self.app._finish_autosave(future, False, True))
+        self.assertEqual(self.app.repository.save.call_count, 1)
+        self.assertIn("guardadas", self.app.feedback_label.text)
+
+    def test_search_reuses_rows_and_token_fields(self):
+        editor = self.app.editor_screen
+        field = editor.editor_fields["A"]
+        row_a = editor.row_widgets["A"]
+        row_b = editor.row_widgets["B"]
+
+        editor.search_input.text = "A"
+        self.assertIs(editor.editor_fields["A"], field)
+        self.assertIs(editor.row_widgets["A"], row_a)
+        self.assertIs(row_a.parent, editor.grid_container)
+        self.assertIsNone(row_b.parent)
+
+        editor.search_input.text = ""
+        self.assertIs(editor.editor_fields["A"], field)
+        self.assertIs(row_b.parent, editor.grid_container)
+
+    def test_guess_edits_share_one_debounced_decryption(self):
+        decrypt = self.app.decrypt_screen
+        decrypt.switch_mode("B")
+        decrypt.cipher_input.text = "X Y"
+        decrypt._refresh_guesses(0)
+        self.app.run_decryption_mode_b = Mock(wraps=self.app.run_decryption_mode_b)
+
+        decrypt.guess_inputs["X"].text = "A"
+        decrypt.guess_inputs["Y"].text = "B"
+        self.assertEqual(self.app.run_decryption_mode_b.call_count, 0)
+        decrypt.decrypt_now()
+        self.assertEqual(self.app.run_decryption_mode_b.call_count, 1)
+        self.assertEqual(decrypt.decrypted_output.text, "AB")
+
+    def test_editor_edit_validates_once_and_skips_unchanged_canvases(self):
+        untouched = self.app.editor_screen.editor_fields["C"]
+        untouched.set_error_state = Mock(wraps=untouched.set_error_state)
+        original_inspect = main.inspect_mapping
+        with (
+            patch("main.inspect_mapping", wraps=original_inspect) as controller_inspect,
+            patch(
+                "ui.screens.editor_screen.inspect_mapping",
+                wraps=original_inspect,
+            ) as editor_inspect,
+        ):
+            self.app.set_symbol_token("B", "A")
+
+        self.assertEqual(controller_inspect.call_count + editor_inspect.call_count, 1)
+        self.assertEqual(untouched.set_error_state.call_count, 0)
+
+    def test_failed_vault_save_preserves_the_typed_name(self):
+        draft = "Rascunho que deve sobreviver"
+        self.app.vault_screen.name_input.text = draft
+        self.app.repository.save = Mock(side_effect=IOError("disco cheio"))
+
+        with patch(
+            "ui.screens.vault_screen.show_info_dialog",
+            side_effect=lambda title, message, **kwargs: self.info_dialogs.append(
+                (title, message)
+            ),
+        ):
+            self.app.vault_screen._perform_save(draft)
+        self.assertEqual(self.app.vault_screen.name_input.text, draft)
+        self.assertEqual(self.info_dialogs[-1][0], "Erro ao Guardar")
+
+    def test_dialog_fits_landscape_and_escape_closes_with_callback(self):
+        from ui.components.dialogs import show_info_dialog
+
+        original_size = main.Window.size
+        popup = None
+        try:
+            main.Window.size = (640, 320)
+            closed = []
+            popup = show_info_dialog(
+                "Teste de landscape",
+                "Mensagem longa que precisa de rolagem. " * 30,
+                on_close=lambda: closed.append(True),
+            )
+            popup._on_window_size()
+            main.Clock.tick()
+            self.assertLessEqual(popup.height, main.Window.height - dp(24) + 0.01)
+            self.assertGreaterEqual(popup.y, 0)
+            self.assertLessEqual(popup.top, main.Window.height + 0.01)
+            self.assertTrue(popup._on_window_key_down(None, 27, 0, None, []))
+            self.assertEqual(closed, [True])
+        finally:
+            if popup is not None and popup.parent is not None:
+                popup.dismiss()
+            main.Window.size = original_size
+
+    def test_buttons_support_keyboard_focus_and_activation(self):
+        button = self.app.nav_buttons["editor"]
+        activations = []
+        button.bind(on_release=lambda *_: activations.append(True))
+
+        self.assertTrue(button.is_focusable)
+        self.assertIsNotNone(button.get_focus_next())
+        self.assertTrue(
+            button.keyboard_on_key_down(None, (13, "enter"), None, [])
+        )
+        self.assertEqual(activations, [True])
+        button.focus = True
+        self.assertEqual(tuple(button._theme_outline_color.rgba), main.THEME["text_primary"])
+        button.focus = False
+
+    def test_button_text_contrast_meets_wcag_for_small_text(self):
+        def luminance(color):
+            channels = []
+            for channel in color[:3]:
+                channels.append(
+                    channel / 12.92
+                    if channel <= 0.04045
+                    else ((channel + 0.055) / 1.055) ** 2.4
+                )
+            return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+        for variant in ("primary", "secondary", "indigo", "danger", "outline", "ghost"):
+            with self.subTest(variant=variant):
+                fill, text, _ = self.app.nav_buttons["editor"]._resolve_colors(variant)
+                background = fill if fill[3] == 1 else main.THEME["bg_window"]
+                lighter, darker = sorted((luminance(text), luminance(background)), reverse=True)
+                contrast = (lighter + 0.05) / (darker + 0.05)
+                self.assertGreaterEqual(contrast, 4.5)
+
+    def test_singular_and_plural_counters(self):
+        self.app.mapping = {"A": "X"}
+        self.app.update_header_status()
+        self.assertIn("1 símbolo", self.app.header_status.text)
+        self.assertNotIn("1 símbolos", self.app.header_status.text)
+        self.app.editor_screen.update_validation()
+        self.assertEqual(self.app.editor_screen.count_badge.text, "1 mapeado")
+
+        self.app.encrypt_screen.input_field.text = "A"
+        self.app.encrypt_screen.encrypt_now()
+        self.assertEqual(self.app.encrypt_screen.char_count_label.text, "1 carácter")
+        self.assertEqual(self.app.encrypt_screen.token_count_label.text, "1 token")
+        self.app.decrypt_screen.cipher_input.text = "X"
+        self.app.decrypt_screen._update_token_count()
+        self.assertEqual(self.app.decrypt_screen.cipher_tokens_label.text, "1 token")
+
+    def test_compact_header_navigation_and_feedback(self):
+        self.app._update_compact_layout(380)
+        self.assertEqual(self.app.brand_title.text, "FRASES")
+        self.assertEqual(self.app.brand_tagline.text, "")
+        self.assertFalse(self.app.header_status.shorten)
+        for button in self.app.nav_buttons.values():
+            self.assertEqual(button.text, button._btn_text)
+
+        self.app.notify("Não foi possível guardar as edições", error=True)
+        self.app.feedback_label.width = 330
+        self.app.feedback_label.text_size = (330, None)
+        # A altura deve estar correta sem avançar o relógio até expirar o aviso.
+        self.assertGreater(
+            self.app.feedback_label.height,
+            dp(18),
+            f"texto={self.app.feedback_label.text!r}; "
+            f"altura={self.app.feedback_label.height}; "
+            f"textura={self.app.feedback_label.texture_size}; "
+            f"evento={self.app._feedback_event}",
+        )
+        self.app._update_compact_layout(980)
+
+    def test_symbol_font_is_bundled_and_used_for_user_text(self):
+        from ui.theme import SYMBOL_FONT, _FONT_PATH
+
+        self.assertTrue(_FONT_PATH.is_file())
+        self.assertEqual(
+            self.app.editor_screen.editor_fields["A"].font_name,
+            SYMBOL_FONT,
+        )
+        self.assertEqual(self.app.encrypt_screen.output_field.font_name, SYMBOL_FONT)
+        self.assertEqual(self.app.nav_buttons["editor"].font_name, SYMBOL_FONT)
+
+    def test_long_import_collision_name_stays_within_limit(self):
+        raw = main.AlphabetRepository.export_json("N" * 80, {"A": "X"})
+        self.assertIsNone(self.app.import_json_alphabet(raw))
+        self.assertIsNone(self.app.import_json_alphabet(raw))
+        self.assertLessEqual(len(self.app.active_alphabet_name), 80)
+        self.assertTrue(self.app.active_alphabet_name.endswith("(2)"))
+
+    def test_custom_symbols_preserve_unicode_and_receive_safe_tokens(self):
+        from core.constants import WHITESPACE_ESCAPE_PREFIX
+
+        editor = self.app.editor_screen
+
+        def add_symbol(value):
+            with patch("ui.screens.editor_screen.show_input_dialog") as dialog:
+                editor._open_add_custom_dialog()
+                callback = dialog.call_args.kwargs["on_confirm"]
+            return callback(value)
+
+        self.assertIsNone(add_symbol("ß"))
+        self.assertIn("ß", self.app.mapping)
+        self.assertNotIn("SS", self.app.mapping)
+        self.assertEqual(self.app.mapping["ß"], "ß")
+
+        self.assertIsNone(add_symbol(WHITESPACE_ESCAPE_PREFIX))
+        reserved_token = self.app.mapping[WHITESPACE_ESCAPE_PREFIX]
+        self.assertFalse(reserved_token.startswith(WHITESPACE_ESCAPE_PREFIX))
+        self.assertTrue(main.inspect_mapping(self.app.mapping).is_valid)
+
+        self.assertIsNone(add_symbol("é"))
+        duplicate = add_symbol("e\u0301")
+        self.assertIn("já existe", duplicate)
+        self.assertIn("é", self.app.mapping)
+        self.assertNotIn("e\u0301", self.app.mapping)
+
+    def test_unchanged_screens_skip_recalculation_and_widget_rebuilds(self):
+        encrypt = self.app.encrypt_screen
+        encrypt.input_field.text = "Mundo"
+        encrypt.encrypt_now()
+        self.app.run_encryption = Mock(wraps=self.app.run_encryption)
+        self.app.switch_screen("editor")
+        self.app.switch_screen("encrypt")
+        self.app.switch_screen("editor")
+        self.app.switch_screen("encrypt")
+        self.assertEqual(self.app.run_encryption.call_count, 0)
+
+        decrypt = self.app.decrypt_screen
+        self.app.switch_screen("decrypt")
+        selector = decrypt.mode_config_box.children[0]
+        self.app.run_decryption_mode_a = Mock(wraps=self.app.run_decryption_mode_a)
+        self.app.switch_screen("editor")
+        self.app.switch_screen("decrypt")
+        self.app.switch_screen("editor")
+        self.app.switch_screen("decrypt")
+        self.assertEqual(self.app.run_decryption_mode_a.call_count, 0)
+        self.assertIs(decrypt.mode_config_box.children[0], selector)
+
+    def test_vault_preserves_name_draft_and_reuses_unchanged_cards(self):
+        vault = self.app.vault_screen
+        self.app.switch_screen("vault")
+        cards = list(vault.cards_container.children)
+        vault.name_input.text = "Rascunho entre separadores"
+        self.app.switch_screen("editor")
+        self.app.switch_screen("vault")
+        self.assertEqual(vault.name_input.text, "Rascunho entre separadores")
+        self.assertEqual(list(vault.cards_container.children), cards)
+
+    def test_transient_autosave_failure_retries_without_new_edit(self):
+        original_save = self.app.repository.save
+        calls = []
+
+        def flaky_save(*args, **kwargs):
+            calls.append((args, kwargs))
+            if len(calls) == 1:
+                raise IOError("falha transitória")
+            return original_save(*args, **kwargs)
+
+        self.app.repository.save = flaky_save
+        self.app.set_symbol_token("A", "Z")
+        self.app._do_autosave(0)
+        first = self.app._autosave_future
+        self.assertFalse(self.app._finish_autosave(first, False, True))
+        self.assertTrue(self.app._dirty)
+        self.assertIsNotNone(self.app._autosave_event)
+        self.assertEqual(len(calls), 1)
+
+        self.app._cancel_autosave()
+        self.app._do_autosave(0)
+        second = self.app._autosave_future
+        self.assertTrue(self.app._finish_autosave(second, False, True))
+        self.assertFalse(self.app._dirty)
+        self.assertEqual(len(calls), 2)
+        saved, _ = self.app.repository.load()
+        self.assertEqual(saved["Cifra inicial"]["A"], "Z")
+
+    def test_frequency_suggestions_work_across_pages_with_one_save(self):
+        decrypt = self.app.decrypt_screen
+        decrypt.switch_mode("B")
+        tokens = [f"T{index}" for index in range(45)]
+        tokens[0] = "T0 T0 T0"
+        tokens[1] = "T1 T1"
+        decrypt.cipher_input.text = " ".join(tokens)
+        self.app.set_guess("T0", "E")
+        decrypt.guesses = dict(self.app.guesses)
+        decrypt._rebuild_guess_fields()
+        self.assertTrue(self.app.flush_autosave())
+
+        self.app.repository.save = Mock(wraps=self.app.repository.save)
+        self.app.run_decryption_mode_b = Mock(wraps=self.app.run_decryption_mode_b)
+        decrypt.btn_suggest_guesses.dispatch("on_release")
+
+        self.assertEqual(self.app.guesses["T0"], "E")
+        self.assertEqual(self.app.guesses["T1"], "A")
+        self.assertEqual(self.app.guesses["T2"], "O")
+        self.assertEqual(len(self.app.guesses), 26)
+        self.assertNotIn("T44", self.app.guesses)
+        self.assertEqual(self.app.run_decryption_mode_b.call_count, 1)
+        self.assertEqual(self.app.repository.save.call_count, 0)
+        self.assertTrue(self.app.flush_autosave())
+        self.assertEqual(self.app.repository.save.call_count, 1)
+        self.app.repository.load()
+        self.assertEqual(self.app.repository.saved_guesses["Cifra inicial"]["T1"], "A")
+        self.assertEqual(self.app.repository.saved_guesses["Cifra inicial"]["T0"], "E")
+
+        decrypt._change_guess_page(1)
+        self.assertIn("T40", decrypt.guess_inputs)
+        decrypt.suggest_guesses()
+        self.assertEqual(self.app.run_decryption_mode_b.call_count, 1)
+        self.assertIn("Não há novos", self.app.feedback_label.text)
+
+    def test_frequency_suggestions_require_cipher_tokens(self):
+        decrypt = self.app.decrypt_screen
+        decrypt.switch_mode("B")
+        decrypt.clear_cipher()
+        self.app.set_guess("ANTIGO", "A")
+        self.assertTrue(self.app.flush_autosave())
+        self.app.repository.save = Mock(wraps=self.app.repository.save)
+
+        decrypt.suggest_guesses()
+        self.assertEqual(self.app.guesses, {"ANTIGO": "A"})
+        self.assertFalse(self.app._dirty)
+        self.assertEqual(self.app.repository.save.call_count, 0)
+        self.assertIn("antes de pedir", self.app.feedback_label.text)
+
+    def test_encrypt_paste_and_clear_are_immediate_and_safe(self):
+        encrypt = self.app.encrypt_screen
+        with patch("ui.screens.encrypt_screen.Clipboard.paste", return_value="Ação"):
+            encrypt.btn_paste_input.dispatch("on_release")
+        self.assertEqual(self.app.encrypt_source_text, "Ação")
+        expected = self.app.run_encryption("Ação", remove_accents=True)
+        self.assertEqual(encrypt.output_field.text, expected)
+
+        encrypt.btn_clear_input.dispatch("on_release")
+        self.assertEqual(encrypt.input_field.text, "")
+        self.assertEqual(encrypt.output_field.text, "")
+        self.assertEqual(encrypt.token_count_label.text, "0 tokens")
+
+        encrypt.input_field.text = "Rascunho"
+        with patch("ui.screens.encrypt_screen.Clipboard.paste", return_value=""):
+            encrypt.paste_input()
+        self.assertEqual(encrypt.input_field.text, "Rascunho")
+        self.assertIn("vazia", self.app.feedback_label.text)
+
+    def test_decrypt_paste_and_clear_are_immediate_and_safe(self):
+        decrypt = self.app.decrypt_screen
+        with patch("ui.screens.decrypt_screen.Clipboard.paste", return_value="A B / C"):
+            decrypt.btn_paste_cipher.dispatch("on_release")
+        self.assertEqual(self.app.decrypt_source_text, "A B / C")
+        self.assertEqual(decrypt.decrypted_output.text, "AB C")
+
+        decrypt.btn_clear_cipher.dispatch("on_release")
+        self.assertEqual(decrypt.cipher_input.text, "")
+        self.assertEqual(decrypt.decrypted_output.text, "")
+        self.assertEqual(decrypt.cipher_tokens_label.text, "0 tokens")
+
+        decrypt.cipher_input.text = "A"
+        with patch("ui.screens.decrypt_screen.Clipboard.paste", return_value=""):
+            decrypt.paste_cipher()
+        self.assertEqual(decrypt.cipher_input.text, "A")
+        self.assertIn("vazia", self.app.feedback_label.text)
+
+    def test_clipboard_failures_preserve_existing_text(self):
+        encrypt = self.app.encrypt_screen
+        decrypt = self.app.decrypt_screen
+        encrypt.input_field.text = "Rascunho original"
+        decrypt.cipher_input.text = "A B"
+
+        with (
+            patch("ui.screens.encrypt_screen.Clipboard.paste", side_effect=RuntimeError("sem clipboard")),
+            patch("ui.screens.encrypt_screen.show_info_dialog") as dialog,
+        ):
+            encrypt.paste_input()
+        self.assertEqual(encrypt.input_field.text, "Rascunho original")
+        self.assertIn("Não foi possível aceder", dialog.call_args.args[1])
+
+        with (
+            patch("ui.screens.decrypt_screen.Clipboard.paste", side_effect=RuntimeError("sem clipboard")),
+            patch("ui.screens.decrypt_screen.show_info_dialog") as dialog,
+        ):
+            decrypt.paste_cipher()
+        self.assertEqual(decrypt.cipher_input.text, "A B")
+        self.assertIn("Não foi possível aceder", dialog.call_args.args[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

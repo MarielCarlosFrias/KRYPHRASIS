@@ -1,0 +1,28 @@
+# Ambientes virtuais Python
+.venv/
+venv/
+.kivyenv/
+__pycache__/
+*.py[cod]
+.buildozer-venv/
+.pytest_cache/
+.ruff_cache/
+
+# Builds e artefactos Android/Buildozer
+.buildozer/
+bin/
+*.apk
+*.aab
+
+# Cache e ficheiros temporários Python/Kivy
+__pycache__/
+*.py[cod]
+.kivy/
+.runtime-data/
+*.tmp
+
+# Dados de utilizador e alfabetos locais
+alfabetos_secretos.json
+
+# Pasta de referência legada (não inclusa nos builds)
+refapp/
