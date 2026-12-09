@@ -9,10 +9,11 @@ source.exclude_dirs = tests, venv, .venv, .kivyenv, refapp, .runtime-data, .pyte
 source.exclude_patterns = *.pyc, *.tmp, *~, .*
 version = 1.3.0
 requirements = python3,kivy==2.3.1,pillow
-# p4a fixado num commit estável (Python 3.11.5 + Kivy 2.3.1): o master
-# já usa Python 3.14, incompatível com o C gerado pelo Cython do Kivy.
+# p4a fixado no último commit com Python 3.11.5 (set/2025, Kivy 2.3.1):
+# o master passou a Python 3.14, incompatível com o C do Kivy 2.3.x, e
+# commits antigos do hostpython falham a construir o Pillow.
 p4a.branch = master
-p4a.commit = b0efb9f36dddca45e829fc57d0ba39b3665910e7
+p4a.commit = 5aa97321ebf7339edf04e707beccbf94a284f4c9
 orientation = all
 fullscreen = 0
 
