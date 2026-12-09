@@ -46,7 +46,9 @@ jobs:
 
   android:
     needs: verify
-    runs-on: ubuntu-latest
+    # ubuntu-22.04: o autoconf mais novo do ubuntu-26.04 parte o
+    # autoreconf do libffi do p4a (LT_SYS_SYMBOL_USCORE undefined).
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -136,12 +138,15 @@ jobs:
             libgl1 libglib2.0-0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libmtdev1
       # O hook do Kivy importa kivy.core num subprocesso isolado: sem
       # display/GL o runner morre (SDL sem X; GDI 1.1 no Windows).
-      # Os providers mock tornam essa importação headless-segura.
+      # GL mock em todo o lado; janela mock só no Linux (no Windows
+      # o mock window falha e o ensure_window sai com código 1 —
+      # aí a janela SDL2 real funciona, com o GL mock a evitar o
+      # exit crítico de versão do GDI).
       - name: Build PyInstaller
         shell: bash
         env:
           KIVY_GL_BACKEND: mock
-          KIVY_WINDOW: mock
+          KIVY_WINDOW: ${{ runner.os == 'Linux' && 'mock' || 'sdl2' }}
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then SEP=";"; else SEP=":"; fi
           pyinstaller --noconfirm --clean --name kryphrasis \
