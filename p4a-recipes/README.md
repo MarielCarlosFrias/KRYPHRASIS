@@ -10,6 +10,10 @@ recipe with only its `version` changed to `3.11.13`, because the
 toolchain requires target and host Python versions to match exactly.
 Everything else is verbatim upstream (MIT).
 
+`sqlite3/` is a verbatim copy of the same 2025-10-14 commit: the
+local `python3` recipe expects the old NDKRecipe layout
+(`get_lib_dir`), which upstream's current sqlite3 recipe dropped.
+
 It exists because current p4a master targets CPython 3.14, whose
 C-API breaks the Cython-generated C of Kivy 2.3.1, while older full
 p4a checkouts have a broken hostpython build. Using the current
