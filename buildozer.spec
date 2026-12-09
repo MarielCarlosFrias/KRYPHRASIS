@@ -8,7 +8,10 @@ source.include_exts = py,json,png,jpg,kv,atlas,ttf,txt
 source.exclude_dirs = tests, venv, .venv, .kivyenv, refapp, .runtime-data, .pytest_cache
 source.exclude_patterns = *.pyc, *.tmp, *~, .*
 version = 1.3.0
-requirements = python3,kivy==2.3.1,pillow
+# Sem pillow de propósito: a receita Pillow do p4a antigo constrói a
+# wheel com o hostpython via pyproject_hooks e falha ('No module math'
+# no subprocesso isolado). O Kivy usa os providers SDL2 para PNG/TTF.
+requirements = python3,kivy==2.3.1
 # p4a fixado no último commit com Python 3.11.5 (set/2025, Kivy 2.3.1):
 # o master passou a Python 3.14, incompatível com o C do Kivy 2.3.x, e
 # commits antigos do hostpython falham a construir o Pillow.
