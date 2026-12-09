@@ -81,6 +81,10 @@ jobs:
           fi
       - name: Build Android
         env:
+          # O venv do p4a faz upgrade de pip/setuptools/Cython para o
+          # último do PyPI, que parte a maquinaria dos builds isolados
+          # (pip: open_rich_spinner). Fixar em versões coerentes.
+          PIP_CONSTRAINT: ${{ github.workspace }}/pip-constraint.txt
           HAVE_KEYSTORE: ${{ env.HAVE_KEYSTORE }}
           P4A_RELEASE_KEYSTORE: ${{ github.workspace }}/release.keystore
           P4A_RELEASE_KEYALIAS: ${{ secrets.KEYSTORE_ALIAS }}
@@ -91,6 +95,7 @@ jobs:
         # rc mais recente (38.0.0rc1 inexistente). Depois instalamos
         # manualmente a build-tools 35.0.0 e saltamos o auto-update.
         run: |
+          printf 'pip==24.3.1\nsetuptools==80.9.0\nwheel==0.45.1\nCython==3.0.12\n' > pip-constraint.txt
           buildozer -v android debug > /tmp/first-build.log 2>&1 || true
           SDK="$HOME/.buildozer/android/platform/android-sdk"
           yes | "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" \
