@@ -54,8 +54,7 @@ class Python3Recipe(TargetPythonRecipe):
         :class:`~pythonforandroid.python.GuestPythonRecipe`
     '''
 
-    version = '3.11.13'
-    _p_version = Version(version)
+    version = '3.12.7  # local: ver p4a-recipes/README.md'
     url = 'https://github.com/python/cpython/archive/refs/tags/v{version}.tar.gz'
     name = 'python3'
 
@@ -63,27 +62,6 @@ class Python3Recipe(TargetPythonRecipe):
         'patches/pyconfig_detection.patch',
         'patches/reproducible-buildinfo.diff',
     ]
-
-    if _p_version.major == 3 and _p_version.minor == 7:
-        patches += [
-            'patches/py3.7.1_fix-ctypes-util-find-library.patch',
-            'patches/py3.7.1_fix-zlib-version.patch',
-        ]
-
-    if 8 <= _p_version.minor <= 10:
-        patches.append('patches/py3.8.1.patch')
-
-    if _p_version.minor >= 11:
-        patches.append('patches/cpython-311-ctypes-find-library.patch')
-
-    if _p_version.minor >= 14:
-        patches.append('patches/3.14_armv7l_fix.patch')
-
-    if shutil.which('lld') is not None:
-        if _p_version.minor == 7:
-            patches.append("patches/py3.7.1_fix_cortex_a8.patch")
-        elif _p_version.minor >= 8:
-            patches.append("patches/py3.8.1_fix_cortex_a8.patch")
 
     depends = ['hostpython3', 'sqlite3', 'openssl', 'libffi']
     # those optional depends allow us to build python compression modules:
@@ -95,30 +73,29 @@ class Python3Recipe(TargetPythonRecipe):
     configure_args = [
         '--host={android_host}',
         '--build={android_build}',
-        '--enable-shared',
         '--enable-ipv6',
         '--enable-loadable-sqlite-extensions',
-        '--without-static-libpython',
-        '--without-readline',
+        '--enable-shared',
+
+        # Attempt on making the builds lighter
+        '--disable-test-modules',
+        '--without-doc-strings',
         '--without-ensurepip',
+        '--without-readline',
+        '--without-static-libpython',
 
         # Android prefix
         '--prefix={prefix}',
-        '--exec-prefix={exec_prefix}',
-        '--enable-loadable-sqlite-extensions',
 
         # Special cross compile args
-        'ac_cv_file__dev_ptmx=yes',
         'ac_cv_file__dev_ptc=no',
-        'ac_cv_header_sys_eventfd_h=no',
-        'ac_cv_little_endian_double=yes',
+        'ac_cv_file__dev_ptmx=yes',
         'ac_cv_header_bzlib_h=no',
+        'ac_cv_header_sys_eventfd_h=no',
+        'py_cv_module__curses=n/a',
+        'py_cv_module__curses_panel=n/a',
+        'py_cv_module__tkinter=n/a'
     ]
-
-    if _p_version.minor >= 11:
-        configure_args.extend([
-            '--with-build-python={python_host_bin}',
-        ])
 
     '''The configure arguments needed to build the python recipe. Those are
     used in method :meth:`build_arch` (if not overwritten like python3's
@@ -135,19 +112,24 @@ class Python3Recipe(TargetPythonRecipe):
 
     stdlib_dir_blacklist = {
         '__pycache__',
-        'test',
-        'tests',
-        'lib2to3',
+        'curses',
         'ensurepip',
         'idlelib',
+        'lib2to3',
+        'pydoc_data',
+        'test',
+        'tests',
         'tkinter',
+        'turtledemo',
+        'venv'
     }
     '''The directories that we want to omit for our python bundle'''
 
     stdlib_filen_blacklist = [
-        '*.py',
         '*.exe',
+        '*.py',
         '*.whl',
+        'turtle.pyc'
     ]
     '''The file extensions that we want to blacklist for our python bundle'''
 
@@ -167,7 +149,8 @@ class Python3Recipe(TargetPythonRecipe):
     if the full path contains any of these exceptions.'''
 
     site_packages_filen_blacklist = [
-        '*.py'
+        '*.py',
+        '*.pyx'
     ]
     '''The file extensions from site packages dir that we don't want to be
     included in our python bundle.'''
@@ -182,6 +165,8 @@ class Python3Recipe(TargetPythonRecipe):
 
     disable_gil = False
     '''python3.13 experimental free-threading build'''
+
+    built_libraries = {"libpythonbin.so": "./android-build/"}
 
     def __init__(self, *args, **kwargs):
         self._ctx = None
@@ -207,11 +192,49 @@ class Python3Recipe(TargetPythonRecipe):
             flags=flags
         )
 
+    def apply_patches(self, arch, build_dir=None):
+
+        _p_version = Version(self.version)
+        if _p_version.major == 3 and _p_version.minor == 7:
+            self.patches += [
+                'patches/py3.7.1_fix-ctypes-util-find-library.patch',
+                'patches/py3.7.1_fix-zlib-version.patch',
+            ]
+
+        if 8 <= _p_version.minor <= 10:
+            self.patches.append('patches/py3.8.1.patch')
+
+        if _p_version.minor >= 11:
+            self.patches.append('patches/cpython-311-ctypes-find-library.patch')
+
+        if _p_version.minor >= 14:
+            self.patches.append('patches/3.14_armv7l_fix.patch')
+            self.patches.append('patches/3.14_fix_remote_debug.patch')
+
+        if shutil.which('lld') is not None:
+            if _p_version.minor == 7:
+                self.patches.append("patches/py3.7.1_fix_cortex_a8.patch")
+            elif _p_version.minor >= 8:
+                self.patches.append("patches/py3.8.1_fix_cortex_a8.patch")
+
+        self.patches = list(dict.fromkeys(self.patches))  # preserve order for reproducibility
+        super().apply_patches(arch, build_dir)
+
     def include_root(self, arch_name):
-        return join(self.get_build_dir(arch_name), 'Include')
+        _p_version = Version(self.version)
+        return join(
+            self.get_build_dir(arch_name), 'android-build', 'android-root',
+            'include', f'python{_p_version.major}.{_p_version.minor}'
+        )
 
     def link_root(self, arch_name):
         return join(self.get_build_dir(arch_name), 'android-build')
+
+    def get_python_root(self, arch):
+        return join(self.get_build_dir(arch.arch), 'android-build', 'android-root')
+
+    def get_android_python_exe(self, arch):
+        return join(self.get_python_root(arch), 'bin', self.name)
 
     def should_build(self, arch):
         return not isfile(join(self.link_root(arch.arch), self._libpython))
@@ -223,20 +246,18 @@ class Python3Recipe(TargetPythonRecipe):
     def get_recipe_env(self, arch=None, with_flags_in_cc=True):
         env = super().get_recipe_env(arch)
         env['HOSTARCH'] = arch.command_prefix
-
         env['CC'] = arch.get_clang_exe(with_target=True)
-
-        env['PATH'] = (
-            '{hostpython_dir}:{old_path}').format(
-                # LOCAL: diretório do executável atual do hostpython.
-                hostpython_dir=dirname(self.get_recipe(
-                    'host' + self.name, self.ctx).python_exe),
-                old_path=env['PATH'])
-
+        env['PATH'] = '{hostpython_dir}:{old_path}'.format(
+            hostpython_dir=self.get_recipe(
+                'host' + self.name, self.ctx
+            ).get_path_to_python(),
+            old_path=env['PATH']
+        )
         env['CFLAGS'] = ' '.join(
             [
-                '-fPIC',
-                '-DANDROID'
+                '-ffunction-sections',
+                '-fdata-sections',
+                '-fPIC'
             ]
         )
 
@@ -263,7 +284,7 @@ class Python3Recipe(TargetPythonRecipe):
         info('Activating flags for sqlite3')
         recipe = Recipe.get_recipe('sqlite3', self.ctx)
         add_flags(' -I' + recipe.get_build_dir(arch.arch),
-                  ' -L' + recipe.get_lib_dir(arch), ' -lsqlite3')
+                  ' -L' + recipe.get_build_dir(arch.arch), ' -lsqlite3')
 
         info('Activating flags for libffi')
         recipe = Recipe.get_recipe('libffi', self.ctx)
@@ -277,6 +298,10 @@ class Python3Recipe(TargetPythonRecipe):
 
         info('Activating flags for openssl')
         recipe = Recipe.get_recipe('openssl', self.ctx)
+        self.configure_args = [
+            arg for arg in self.configure_args
+            if not arg.startswith('--with-openssl=')
+        ]
         self.configure_args.append('--with-openssl=' + recipe.get_build_dir(arch.arch))
         add_flags(recipe.include_flags(arch),
                   recipe.link_dirs_flags(arch), recipe.link_libs_flags())
@@ -315,8 +340,14 @@ class Python3Recipe(TargetPythonRecipe):
         env['ZLIB_VERSION'] = line.replace('#define ZLIB_VERSION ', '')
         add_flags(' -I' + zlib_includes, ' -L' + zlib_lib_path, ' -lz')
 
-        if self._p_version.minor >= 13 and self.disable_gil:
+        _p_version = Version(self.version)
+        if _p_version.minor >= 11:
+            self.configure_args.append('--with-build-python={python_host_bin}')
+
+        if _p_version.minor >= 13 and self.disable_gil:
             self.configure_args.append("--disable-gil")
+
+        self.configure_args = list(dict.fromkeys(self.configure_args))  # preserve order for reproducibility
 
         return env
 
@@ -334,9 +365,8 @@ class Python3Recipe(TargetPythonRecipe):
         build_dir = join(recipe_build_dir, 'android-build')
         ensure_dir(build_dir)
 
-        # TODO: Get these dynamically, like bpo-30386 does
-        sys_prefix = '/usr/local'
-        sys_exec_prefix = '/usr/local'
+        sys_prefix = join(build_dir, "android-root")
+        ensure_dir(sys_prefix)
 
         env = self.get_recipe_env(arch)
         env = self.set_libs_flags(env, arch)
@@ -352,13 +382,10 @@ class Python3Recipe(TargetPythonRecipe):
                     *(' '.join(self.configure_args).format(
                                     android_host=env['HOSTARCH'],
                                     android_build=android_build,
-                                    # LOCAL: hostpython atual expõe python_exe
-                                    # (.../bin/python), não native-build/python3.
                                     python_host_bin=self.get_recipe(
                                         'host' + self.name, self.ctx
                                     ).python_exe,
-                                    prefix=sys_prefix,
-                                    exec_prefix=sys_exec_prefix)).split(' '),
+                                    prefix=sys_prefix).split(' ')),
                     _env=env)
 
             shprint(
@@ -367,6 +394,13 @@ class Python3Recipe(TargetPythonRecipe):
                 'INSTSONAME={lib_name}'.format(lib_name=self._libpython),
                 _env=env
             )
+            shprint(sh.make, 'install', _env=env)
+
+            # rename executable
+            if isfile("python"):
+                sh.cp('python', 'libpythonbin.so')
+            elif isfile("python.exe"):  # for macos
+                sh.cp('python.exe', 'libpythonbin.so')
 
             # TODO: Look into passing the path to pyconfig.h in a
             # better way, although this is probably acceptable
@@ -382,7 +416,10 @@ class Python3Recipe(TargetPythonRecipe):
             longer used...uses .pyc (https://www.python.org/dev/peps/pep-0488)
         '''
         args = [self.ctx.hostpython]
-        args += ['-OO', '-m', 'compileall', '-b', '-f', dir]
+        if self.ctx.optimize_python:
+            # -OO = strip docstrings and asserts
+            args.append('-OO')
+        args += ['-m', 'compileall', '-b', '-f', '-q', dir]
         subprocess.call(args)
 
     def create_python_bundle(self, dirn, arch):
@@ -391,19 +428,12 @@ class Python3Recipe(TargetPythonRecipe):
         copying all the modules and standard library to the right
         place.
         """
-        # Todo: find a better way to find the build libs folder
-        modules_build_dir = join(
+        modules_build_dir = glob.glob(join(
             self.get_build_dir(arch.arch),
             'android-build',
             'build',
-            'lib.{}{}-{}-{}'.format(
-                # android is now supported platform
-                "android" if self._p_version.minor >= 13 else "linux",
-                '2' if self.version[0] == '2' else '',
-                arch.command_prefix.split('-')[0],
-                self.major_minor_version_string
-                ))
-
+            'lib.*'
+        ))[0]
         # Compile to *.pyc the python modules
         self.compile_python_files(modules_build_dir)
         # Compile to *.pyc the standard python library
