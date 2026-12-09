@@ -96,9 +96,15 @@ jobs:
         # manualmente a build-tools 35.0.0 e saltamos o auto-update.
         run: |
           printf 'pip==24.3.1\nsetuptools==80.9.0\nwheel==0.45.1\nCython==3.0.12\n' > pip-constraint.txt
-          buildozer -v android debug > /tmp/first-build.log 2>&1 || true
+          # Sem o constraint nesta fase: ele parte a instalação das
+          # dependências do próprio p4a no ambiente do runner.
+          PIP_CONSTRAINT= buildozer -v android debug > /tmp/first-build.log 2>&1 || true
+          tail -20 /tmp/first-build.log || true
           SDK="$HOME/.buildozer/android/platform/android-sdk"
-          yes | "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" \
+          SDKMANAGER="$SDK/tools/bin/sdkmanager"
+          [ -x "$SDKMANAGER" ] || SDKMANAGER=$(find "$SDK" -name sdkmanager -type f | head -n1)
+          echo "sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="$SDK" \
             "platforms;android-35" "build-tools;35.0.0" "platform-tools"
           sed -i "/android.accept_sdk_license/a android.skip_update = True" buildozer.spec
           if [ "$HAVE_KEYSTORE" = "true" ]; then
