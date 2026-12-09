@@ -8,7 +8,11 @@ source.include_exts = py,json,png,jpg,kv,atlas,ttf,txt
 source.exclude_dirs = tests, venv, .venv, .kivyenv, refapp, .runtime-data, .pytest_cache
 source.exclude_patterns = *.pyc, *.tmp, *~, .*
 version = 1.3.0
-requirements = python3,kivy==2.3.0,pillow
+requirements = python3,kivy==2.3.1,pillow
+# p4a fixado num commit estável (Python 3.11.5 + Kivy 2.3.1): o master
+# já usa Python 3.14, incompatível com o C gerado pelo Cython do Kivy.
+p4a.branch = master
+p4a.commit = b0efb9f36dddca45e829fc57d0ba39b3665910e7
 orientation = all
 fullscreen = 0
 
