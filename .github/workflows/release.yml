@@ -113,7 +113,9 @@ jobs:
             buildozer -v android debug
           fi
           mkdir -p dist-apk
-          cp bin/*.apk dist-apk/kryphrasis-android.apk
+          # release gera .aab; debug gera .apk
+          cp bin/*.aab dist-apk/kryphrasis-android.aab 2>/dev/null \
+            || cp bin/*.apk dist-apk/kryphrasis-android.apk
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
