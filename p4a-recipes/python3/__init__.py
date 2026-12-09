@@ -228,8 +228,9 @@ class Python3Recipe(TargetPythonRecipe):
 
         env['PATH'] = (
             '{hostpython_dir}:{old_path}').format(
-                hostpython_dir=self.get_recipe(
-                    'host' + self.name, self.ctx).get_path_to_python(),
+                # LOCAL: diretório do executável atual do hostpython.
+                hostpython_dir=dirname(self.get_recipe(
+                    'host' + self.name, self.ctx).python_exe),
                 old_path=env['PATH'])
 
         env['CFLAGS'] = ' '.join(
@@ -351,9 +352,11 @@ class Python3Recipe(TargetPythonRecipe):
                     *(' '.join(self.configure_args).format(
                                     android_host=env['HOSTARCH'],
                                     android_build=android_build,
-                                    python_host_bin=join(self.get_recipe(
+                                    # LOCAL: hostpython atual expõe python_exe
+                                    # (.../bin/python), não native-build/python3.
+                                    python_host_bin=self.get_recipe(
                                         'host' + self.name, self.ctx
-                                    ).get_path_to_python(), "python3"),
+                                    ).python_exe,
                                     prefix=sys_prefix,
                                     exec_prefix=sys_exec_prefix)).split(' '),
                     _env=env)

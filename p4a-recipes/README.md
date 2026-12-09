@@ -14,6 +14,11 @@ Everything else is verbatim upstream (MIT).
 local `python3` recipe expects the old NDKRecipe layout
 (`get_lib_dir`), which upstream's current sqlite3 recipe dropped.
 
+The local `python3` copy has two small marked patches: it takes the
+hostpython binary from the recipe's `python_exe` property instead of
+assuming a `python3` executable inside the hostpython build dir
+(current upstream hostpython exposes `.../bin/python`).
+
 It exists because current p4a master targets CPython 3.14, whose
 C-API breaks the Cython-generated C of Kivy 2.3.1, while older full
 p4a checkouts have a broken hostpython build. Using the current
