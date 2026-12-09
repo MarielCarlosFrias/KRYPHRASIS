@@ -47,6 +47,7 @@ jobs:
   android:
     needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Configurar Python
@@ -58,24 +59,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Android SDK/NDK pré-instalados
-        uses: android-actions/setup-android@v3
-        with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
-          ndk-version: "25.2.9519653"
       - name: Dependências do sistema e Buildozer
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential libffi-dev python3-dev git unzip zip
           python -m pip install --upgrade pip buildozer
-      # Apontar o Buildozer para o SDK/NDK pré-instalados e saltar o seu
-      # auto-update: o Buildozer 1.6 instala a build-tools mais recente
-      # da lista do sdkmanager (38.0.0rc1, inexistente para instalação)
-      # e falha na verificação do aidl.
-      - name: Configurar SDK no spec (apenas neste runner)
-        run: |
-          sed -i "/android.accept_sdk_license/a android.sdk_path = $ANDROID_HOME\nandroid.ndk_path = $ANDROID_HOME/ndk/25.2.9519653\nandroid.skip_update = True" buildozer.spec
-          grep -A3 "accept_sdk_license" buildozer.spec
       # Assinatura opcional: definir os secrets KEYSTORE_BASE64,
       # KEYSTORE_ALIAS, KEYSTORE_PASSWORD e KEY_ALIAS_PASSWORD.
       # Sem eles, produz-se um APK debug (válido para testes internos).
@@ -96,7 +84,16 @@ jobs:
           P4A_RELEASE_KEYALIAS: ${{ secrets.KEYSTORE_ALIAS }}
           P4A_RELEASE_KEYSTORE_PASSWD: ${{ secrets.KEYSTORE_PASSWORD }}
           P4A_RELEASE_KEYALIAS_PASSWD: ${{ secrets.KEY_ALIAS_PASSWORD }}
+        # Duas fases: a 1.ª deixa o Buildozer instalar cmdline-tools no
+        # layout dele (tools/bin) e o NDK — pode falhar na build-tools
+        # rc mais recente (38.0.0rc1 inexistente). Depois instalamos
+        # manualmente a build-tools 35.0.0 e saltamos o auto-update.
         run: |
+          buildozer -v android debug > /tmp/first-build.log 2>&1 || true
+          SDK="$HOME/.buildozer/android/platform/android-sdk"
+          yes | "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" \
+            "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          sed -i "/android.accept_sdk_license/a android.skip_update = True" buildozer.spec
           if [ "$HAVE_KEYSTORE" = "true" ]; then
             buildozer -v android release
           else
@@ -117,6 +114,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Configurar Python
@@ -136,8 +134,14 @@ jobs:
           sudo apt-get install -y \
             libsdl2-2.0-0 libsdl2-image-2.0-0 libsdl2-mixer-2.0-0 libsdl2-ttf-2.0-0 \
             libgl1 libglib2.0-0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libmtdev1
+      # O hook do Kivy importa kivy.core num subprocesso isolado: sem
+      # display/GL o runner morre (SDL sem X; GDI 1.1 no Windows).
+      # Os providers mock tornam essa importação headless-segura.
       - name: Build PyInstaller
         shell: bash
+        env:
+          KIVY_GL_BACKEND: mock
+          KIVY_WINDOW: mock
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then SEP=";"; else SEP=":"; fi
           pyinstaller --noconfirm --clean --name kryphrasis \
