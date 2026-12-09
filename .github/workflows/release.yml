@@ -165,11 +165,19 @@ jobs:
           pyinstaller --noconfirm --clean --name kryphrasis \
             --add-data "assets${SEP}assets" \
             main.py
+      - name: Empacotar desktop
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            powershell -Command "Compress-Archive -Path dist/kryphrasis -DestinationPath kryphrasis-windows.zip"
+          else
+            (cd dist && zip -r ../kryphrasis-linux.zip kryphrasis)
+          fi
       - name: Upload artefacto desktop
         uses: actions/upload-artifact@v4
         with:
           name: kryphrasis-desktop-${{ matrix.os }}
-          path: dist/kryphrasis/
+          path: "*.zip"
 
   release:
     needs: [android, desktop]
@@ -182,6 +190,7 @@ jobs:
       - name: Publicar GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
