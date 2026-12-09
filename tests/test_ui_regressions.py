@@ -162,6 +162,39 @@ class KivyIntegrationRegressions(unittest.TestCase):
         self.assertIn("incorreta", self.app.decrypt_screen.decrypt_error_label.text)
         self.assertEqual(self.app.decrypt_screen.decrypted_output.text, "")
 
+    def test_undo_redo_typing_burst(self):
+        self.assertEqual(self.app.mapping["A"], "A")
+        self.app.set_symbol_token("A", "Z")
+        self.app.set_symbol_token("B", "Y")
+        self.assertTrue(self.app.undo())
+        self.assertEqual(self.app.mapping["A"], "A")
+        self.assertEqual(self.app.mapping["B"], "B")
+        self.assertTrue(self.app.redo())
+        self.assertEqual(self.app.mapping["A"], "Z")
+        self.assertEqual(self.app.mapping["B"], "Y")
+
+    def test_undo_after_randomize_restores_previous_alphabet(self):
+        original = dict(self.app.mapping)
+        self.assertTrue(self.app.randomize_alphabet())
+        self.assertTrue(self.app.undo())
+        self.assertEqual(dict(self.app.mapping), original)
+
+    def test_sealed_backup_roundtrip(self):
+        self.app.set_symbol_token("A", "Ω")
+        self.assertTrue(self.app.flush_autosave())
+        self.assertIsNone(self.app.save_named_alphabet("Secreto"))
+        sealed = self.app.export_sealed_full_backup("frase longa de teste")
+        self.assertIsNone(self.app.delete_alphabet("Secreto"))
+        self.assertNotIn("Secreto", self.app.saved_alphabets)
+
+        error = self.app.restore_sealed_backup(sealed, "palavra-passe errada")
+        self.assertIsNotNone(error)
+        self.assertNotIn("Secreto", self.app.saved_alphabets)
+
+        self.assertIsNone(self.app.restore_sealed_backup(sealed, "frase longa de teste"))
+        self.assertIn("Secreto", self.app.saved_alphabets)
+        self.assertEqual(self.app.saved_alphabets["Secreto"]["A"], "Ω")
+
     def test_failed_save_returns_error_instead_of_success(self):
         self.app.repository.save = Mock(side_effect=OSError("disco cheio"))
         error = self.app.save_named_alphabet("Novo")

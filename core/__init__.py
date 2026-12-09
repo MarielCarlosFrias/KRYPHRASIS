@@ -1,4 +1,6 @@
 """Módulo Core do KRYPHRASIS."""
+
+__version__ = "1.3.0"
 from .cipher import (
     count_token_frequencies,
     decrypt_text_with_mapping,
@@ -20,6 +22,7 @@ __all__ = [
     "RANDOM_SYMBOLS_POOL",
     "WHITESPACE_ESCAPE_PREFIX",
     "ValidationResult",
+    "__version__",
     "count_token_frequencies",
     "decrypt_text_with_mapping",
     "decrypt_with_passphrase",

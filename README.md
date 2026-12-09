@@ -63,7 +63,7 @@ KRYPHRASIS/
 │   ├── theme.py                  # Color palette, surface helpers & typography
 │   ├── components/               # AppButton, AppTextInput, AppPopup, Toast & dialogs
 │   └── screens/                  # Editor, Encrypt, Decrypt & Vault screens
-└── tests/                        # Unit & Kivy UI integration test suite (191 tests)
+└── tests/                        # Unit & Kivy UI integration test suite (195 tests)
 ```
 
 ---

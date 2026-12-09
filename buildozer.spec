@@ -7,7 +7,7 @@ source.dir = .
 source.include_exts = py,json,png,jpg,kv,atlas,ttf,txt
 source.exclude_dirs = tests, venv, .venv, .kivyenv, refapp, .runtime-data, .pytest_cache
 source.exclude_patterns = *.pyc, *.tmp, *~, .*
-version = 1.2.0
+version = 1.3.0
 requirements = python3,kivy==2.3.0,pillow
 orientation = all
 fullscreen = 0

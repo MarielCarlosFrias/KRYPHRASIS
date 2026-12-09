@@ -56,7 +56,7 @@ class EditorScreen(Screen):
         btn_clear = AppButton(text="Limpar", icon_name="trash", variant="danger_subtle", height=48)
         btn_clear.bind(on_release=lambda *_: self._confirm_mapping_action(
             "Limpar todo o alfabeto?",
-            "Todos os tokens serão removidos. Esta ação não pode ser desfeita.",
+            "Todos os tokens serão removidos. Poderá anular com Anular (Ctrl+Z).",
             self.app.clear_current_alphabet,
             "Limpar",
             True,
@@ -67,6 +67,19 @@ class EditorScreen(Screen):
         self.actions_grid.add_widget(btn_invert)
         self.actions_grid.add_widget(btn_clear)
         root.add_widget(self.actions_grid)
+
+        undo_grid = GridLayout(cols=2, size_hint_y=None, height=dp(42), spacing=dp(8))
+        self.btn_undo = AppButton(
+            text="Anular (Ctrl+Z)", variant="ghost", height=42, font_size=11
+        )
+        self.btn_undo.bind(on_release=lambda *_: self.app.undo())
+        self.btn_redo = AppButton(
+            text="Refazer (Ctrl+Y)", variant="ghost", height=42, font_size=11
+        )
+        self.btn_redo.bind(on_release=lambda *_: self.app.redo())
+        undo_grid.add_widget(self.btn_undo)
+        undo_grid.add_widget(self.btn_redo)
+        root.add_widget(undo_grid)
 
         # 2. Card de Resumo de Status, Busca e Adição de Símbolo Personalizado
         status_card = BoxLayout(
@@ -275,10 +288,16 @@ class EditorScreen(Screen):
                 field.set_error_state(has_error)
         return val
 
+    def update_undo_buttons(self):
+        if getattr(self, "btn_undo", None) is not None:
+            self.btn_undo.disabled = not self.app._undo_stack
+            self.btn_redo.disabled = not self.app._redo_stack
+
     def refresh_all(self):
         """Reconstrói os campos e sincroniza todo o feedback do editor."""
         self.refresh_grid()
         self.update_validation()
+        self.update_undo_buttons()
 
     def refresh_grid(self):
         """Reconstrói as linhas de acordo com o filtro de busca ativo."""

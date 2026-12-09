@@ -16,6 +16,7 @@ from kivy.uix.gridlayout import GridLayout
 from kivy.uix.image import Image as KivyImage
 from kivy.uix.label import Label
 from kivy.uix.screenmanager import FadeTransition, ScreenManager
+from kivy.uix.textinput import TextInput
 from kivy.utils import platform
 
 from core.cipher import (
@@ -28,6 +29,7 @@ from core.cipher import (
     invert_mapping,
 )
 from core.constants import BASE_CHARS
+from core.secure_cipher import decrypt_with_passphrase, encrypt_with_passphrase
 from core.validator import inspect_mapping
 from storage.alphabet_repository import (
     AlphabetRepository,
@@ -97,6 +99,7 @@ def _state_property(field: str) -> property:
 
 STORAGE_FILENAME = "kryphrasis.json"
 LEGACY_STORAGE_FILENAME = "alfabetos_secretos.json"
+UNDO_LIMIT = 50
 
 
 class KryphrasisApp(App):
@@ -150,6 +153,9 @@ class KryphrasisApp(App):
         self._autosave_retryable_failure = False
         self._manual_save_notification = False
         self._stopping = False
+        self._undo_stack: list[dict] = []
+        self._redo_stack: list[dict] = []
+        self._undo_capture_pending = False
         self.nav_buttons: dict[str, AppButton] = {}
 
     @property
@@ -301,7 +307,7 @@ class KryphrasisApp(App):
 
         # 6. Dica de atalhos (só faz sentido com teclado físico)
         self.shortcuts_label = make_label(
-            "Ctrl+1-4: separadores · Ctrl+S: guardar",
+            "Ctrl+1–4 abas · Ctrl+S guardar · Ctrl+Z anular",
             height=18,
             color=THEME["text_secondary"],
             font_size=9,
@@ -371,6 +377,18 @@ class KryphrasisApp(App):
         if key in screens and "ctrl" in modifiers:
             self.switch_screen(screens[key])
             return True
+        # Anular/refazer da app — nunca roubar o Ctrl+Z de um campo de texto.
+        focused_is_text = isinstance(getattr(Window, "focus", None), TextInput)
+        if "ctrl" in modifiers and not focused_is_text:
+            if key == 122:  # Ctrl+Z (com Shift: refazer)
+                if "shift" in modifiers:
+                    self.redo()
+                else:
+                    self.undo()
+                return True
+            if key == 121:  # Ctrl+Y
+                self.redo()
+                return True
         if key == 115 and "ctrl" in modifiers:  # Ctrl+S
             self._manual_save_notification = True
             if self.flush_autosave(show_errors=False, wait=False):
@@ -426,6 +444,11 @@ class KryphrasisApp(App):
         )
 
     def _restore_state(self, snapshot):
+        # Rollback de uma mutação falhada: o snapshot que foi guardado
+        # para undo não deve poder ser "anulado" outra vez.
+        if self._undo_stack and self._undo_stack[-1] is snapshot:
+            self._undo_stack.pop()
+        self._undo_capture_pending = False
         self._cancel_autosave()
         self.saved_alphabets = self._copy_collection(snapshot["saved_alphabets"])
         self.saved_guesses = self._copy_collection(snapshot["saved_guesses"])
@@ -437,6 +460,70 @@ class KryphrasisApp(App):
         self._state_revision = snapshot["revision"]
         if self._dirty and not self._stopping:
             self.schedule_autosave(_increment=False)
+
+    # ----------------- Anular / Refazer -----------------
+    @staticmethod
+    def _append_capped(stack: list[dict], snapshot: dict) -> None:
+        stack.append(snapshot)
+        del stack[:-UNDO_LIMIT]
+
+    def _push_undo(self, snapshot: dict) -> None:
+        self._append_capped(self._undo_stack, snapshot)
+        self._redo_stack.clear()
+
+    def _capture_undo_once(self) -> None:
+        """Guarda o estado pré-edição, uma vez por rajada de digitação."""
+        if self._undo_capture_pending:
+            return
+        self._undo_capture_pending = True
+        self._push_undo(self._snapshot_state())
+
+    def _apply_history_snapshot(self, target: dict, opposite_stack: list[dict],
+                                own_stack: list[dict]) -> bool:
+        """Restaura `target` e persiste; em falha repõe o estado atual."""
+        current = self._snapshot_state()
+        self._append_capped(opposite_stack, current)
+        self._restore_state(target)
+        self._cancel_autosave()
+        if not self._persist_active(show_errors=False):
+            opposite_stack.pop()
+            self._append_capped(own_stack, target)
+            self._restore_state(current)
+            self._cancel_autosave()
+            self.schedule_autosave(_increment=False)
+            return False
+        self._undo_capture_pending = False
+        return True
+
+    def undo(self) -> bool:
+        if not self._undo_stack:
+            self.notify("Nada para anular")
+            return False
+        if not self.flush_autosave(show_errors=False):
+            self.notify("Não foi possível guardar antes de anular", error=True)
+            return False
+        target = self._undo_stack.pop()
+        if not self._apply_history_snapshot(target, self._redo_stack, self._undo_stack):
+            self.notify("Não foi possível anular; nada foi alterado", error=True)
+            return False
+        self._refresh_after_alphabet_change(mapping_changed=True)
+        self.notify("Alteração anulada")
+        return True
+
+    def redo(self) -> bool:
+        if not self._redo_stack:
+            self.notify("Nada para refazer")
+            return False
+        if not self.flush_autosave(show_errors=False):
+            self.notify("Não foi possível guardar antes de refazer", error=True)
+            return False
+        target = self._redo_stack.pop()
+        if not self._apply_history_snapshot(target, self._undo_stack, self._redo_stack):
+            self.notify("Não foi possível refazer; nada foi alterado", error=True)
+            return False
+        self._refresh_after_alphabet_change(mapping_changed=True)
+        self.notify("Alteração refeita")
+        return True
 
     def _cancel_autosave(self):
         self._coord().cancel_scheduled()
@@ -474,6 +561,7 @@ class KryphrasisApp(App):
         self._autosave_retryable_failure = False
         if self._autosave_write_revision == self._state_revision:
             self._dirty = False
+            self._undo_capture_pending = False
             if (
                 self._manual_save_notification
                 and reschedule
@@ -553,10 +641,12 @@ class KryphrasisApp(App):
         if value:
             if self.mapping.get(char) == value:
                 return
+            self._capture_undo_once()
             self.mapping[char] = value
         else:
             if char not in self.mapping:
                 return
+            self._capture_undo_once()
             self.mapping.pop(char, None)
 
         validation = self.editor_screen.update_validation()
@@ -567,6 +657,7 @@ class KryphrasisApp(App):
         """Guarda uma preferência local simples e persiste-a com o autosave."""
         if key in self.prefs and self.prefs[key] == value:
             return
+        self._capture_undo_once()
         self.prefs = {**self.prefs, key: value}
         self.schedule_autosave()
 
@@ -575,10 +666,12 @@ class KryphrasisApp(App):
         if value:
             if self.guesses.get(token) == value:
                 return
+            self._capture_undo_once()
             self.guesses[token] = value
         else:
             if token not in self.guesses:
                 return
+            self._capture_undo_once()
             self.guesses.pop(token, None)
         self.schedule_autosave()
 
@@ -587,6 +680,7 @@ class KryphrasisApp(App):
         clean = {token: value for token, value in values.items() if token and value}
         if clean == self.guesses:
             return False
+        self._capture_undo_once()
         self.guesses = clean
         self.schedule_autosave()
         return True
@@ -594,6 +688,7 @@ class KryphrasisApp(App):
     def clear_guesses(self):
         if not self.guesses:
             return
+        self._capture_undo_once()
         self.guesses = {}
         self.schedule_autosave()
 
@@ -645,6 +740,7 @@ class KryphrasisApp(App):
                 show_info_dialog("Erro de Persistência", f"Não foi possível salvar os dados:\n{exc}")
             return False
         self._dirty = False
+        self._undo_capture_pending = False
         self._coord().reset_retry()
         self._manual_save_notification = False
         return True
@@ -656,6 +752,9 @@ class KryphrasisApp(App):
             return None
         snapshot = self._snapshot_state()
         self._sync_active_collection()
+        # Ponto de desfazer pré-mutação (removido se houver rollback).
+        self._push_undo(snapshot)
+        self._undo_capture_pending = False
         return snapshot
 
     def _commit_mapping(self, candidate: dict[str, str]) -> bool:
@@ -883,6 +982,17 @@ class KryphrasisApp(App):
         guesses[self.active_alphabet_name] = dict(self.guesses)
         return AlphabetRepository.export_full_backup(saved, self.active_alphabet_name, guesses)
 
+    def export_sealed_full_backup(self, passphrase: str) -> str:
+        """Backup completo selado: os alfabetos não viajam em claro."""
+        return encrypt_with_passphrase(self.export_full_backup_json(), passphrase)
+
+    def restore_sealed_backup(self, token: str, passphrase: str) -> str | None:
+        try:
+            plaintext = decrypt_with_passphrase(token, passphrase)
+        except ValueError as exc:
+            return str(exc)
+        return self.restore_full_backup_json(plaintext)
+
     def _unique_alphabet_name(self, base_name: str) -> str:
         return unique_alphabet_name(base_name, self.saved_alphabets)
 
@@ -926,6 +1036,7 @@ class KryphrasisApp(App):
         # Após a conclusão, restaurar é explícito mesmo se o autosave antigo falhou.
         self._wait_for_autosave(show_errors=False, wait=False)
         snapshot = self._snapshot_state()
+        self._push_undo(snapshot)
         self.saved_alphabets = saved
         self.saved_guesses = guesses
         self.active_alphabet_name = active

@@ -1,7 +1,9 @@
 """Testes da extração do autosave, do app_state e da compatibilidade."""
 
 import json
+import re
 import unittest
+from pathlib import Path
 
 from core.constants import SECURITY_NOTICE
 from storage.alphabet_repository import (
@@ -133,6 +135,25 @@ class BackupCompatTests(unittest.TestCase):
     def test_security_notice_is_honest(self):
         self.assertIn("análise de frequências", SECURITY_NOTICE)
         self.assertIn("modo selado com palavra-passe", SECURITY_NOTICE)
+
+
+class VersionConsistencyTests(unittest.TestCase):
+    def test_single_version_everywhere(self):
+        from core import __version__
+
+        root = Path(__file__).resolve().parents[1]
+        pyproject = re.search(
+            r'^version = "([^"]+)"', (root / "pyproject.toml").read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+        spec = re.search(
+            r"^version = (.+)$", (root / "buildozer.spec").read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+        self.assertIsNotNone(pyproject)
+        self.assertIsNotNone(spec)
+        self.assertEqual(pyproject.group(1), __version__)
+        self.assertEqual(spec.group(1).strip(), __version__)
 
 
 if __name__ == "__main__":

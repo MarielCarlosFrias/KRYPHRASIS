@@ -3,6 +3,25 @@
 ## Unreleased
 
 ### Added
+- **Undo/redo** (Anular/Refazer): snapshot transacional antes de
+  edições em rajada e de operações discretas (modelos, aleatório,
+  limpar, guardar/carregar/renomear/apagar, importar, restaurar),
+  com botões no Editor e Ctrl+Z/Ctrl+Y (sem interferir no undo dos
+  campos de texto). Limite de 50 passos.
+- **Sealed full backup**: export/restore the whole collection sealed
+  with a passphrase (Cofre → Backup Selado / Restaurar Selado), so
+  alphabet keys no longer travel in plaintext JSON.
+- **About dialog** (Cofre → Sobre, Atalhos e Licenças) with the app
+  version from `core.__version__` (single source; 1.3.0).
+- **CI coverage report** (`pytest-cov`, core+storage).
+
+### Known future work (assessed, deferred deliberately)
+- English UI toggle (i18n): strings are spread across every screen;
+  needs a dedicated refactor with its own test pass.
+- Native file picker for import/export on Android: Kivy's FileChooser
+  plus scoped storage is fragile; the clipboard dialogs work everywhere.
+- Release automation (signed APK/desktop builds in CI): needs store
+  credentials and long Buildozer runs; local builds remain the path.
 - **Passphrase-sealed encryption** (`core/secure_cipher.py`): real
   authenticated encryption (PBKDF2-HMAC-SHA256, 600k iterations,
   encrypt-then-MAC, stdlib only, `KRYPH1:` tokens) for actual secrets.

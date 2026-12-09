@@ -36,8 +36,8 @@ jobs:
       - name: Tipos (mypy, todo o código)
         run: python -m mypy core storage ui main.py
 
-      - name: Testes (núcleo + storage)
-        run: python -m pytest tests -q --ignore=tests/test_ui_regressions.py
+      - name: Testes (núcleo + storage, com cobertura)
+        run: python -m pytest tests -q --ignore=tests/test_ui_regressions.py --cov=core --cov=storage --cov-report=term-missing
 
       - name: Testes de interface (Kivy com ecrã virtual)
         env:

@@ -6,7 +6,9 @@ from kivy.uix.gridlayout import GridLayout
 from kivy.uix.screenmanager import Screen
 from kivy.uix.scrollview import ScrollView
 
+from core import __version__
 from core.constants import SECURITY_NOTICE
+from core.secure_cipher import is_sealed_token
 from ui.components.buttons import AppButton
 from ui.components.dialogs import (
     show_confirm_dialog,
@@ -101,6 +103,26 @@ class VaultScreen(Screen):
         )
         btn_security.bind(on_release=lambda *_: self._show_security_notice())
         body.add_widget(btn_security)
+
+        sealed_grid = GridLayout(cols=2, size_hint_y=None, height=dp(48), spacing=dp(8))
+        btn_export_sealed = AppButton(
+            text="Backup Selado", icon_name="lock", variant="emerald_subtle", height=48, font_size=11
+        )
+        btn_export_sealed.bind(on_release=lambda *_: self._open_export_sealed_dialog())
+        btn_restore_sealed = AppButton(
+            text="Restaurar Selado", icon_name="vault", variant="secondary", height=48, font_size=11
+        )
+        btn_restore_sealed.bind(on_release=lambda *_: self._open_restore_sealed_dialog())
+        sealed_grid.add_widget(btn_export_sealed)
+        sealed_grid.add_widget(btn_restore_sealed)
+        body.add_widget(sealed_grid)
+
+        btn_about = AppButton(
+            text="Sobre, Atalhos e Licenças",
+            variant="ghost", height=40, font_size=11,
+        )
+        btn_about.bind(on_release=lambda *_: self._show_about_dialog())
+        body.add_widget(btn_about)
 
         # 3. Lista de Alfabetos Guardados
         self.alphabets_header = make_label(
@@ -294,6 +316,83 @@ class VaultScreen(Screen):
     def _show_security_notice(self):
         """Mostra o modelo de segurança real: isto é um enigma, não cofre."""
         show_info_dialog("Modelo de Segurança", SECURITY_NOTICE)
+
+    def _show_about_dialog(self):
+        show_info_dialog(
+            "Sobre o KRYPHRASIS",
+            f"Versão {__version__}\n"
+            "Cifras de substituição e cryptanalysis, 100% locais.\n\n"
+            "Atalhos: Ctrl+1–4 mudam de separador · Ctrl+S guarda já · "
+            "Ctrl+Z anula · Ctrl+Y refaz.\n\n"
+            "Licenças: aplicação sob MIT (ver LICENSE). Fonte Symbola "
+            "bundled nos termos de assets/fonts/LICENSE-Symbola.txt.",
+        )
+
+    def _open_export_sealed_dialog(self):
+        def _confirm(passphrase: str) -> str | None:
+            if len(passphrase) < 8:
+                return "Use uma palavra-passe de pelo menos 8 caracteres."
+            try:
+                sealed = self.app.export_sealed_full_backup(passphrase)
+            except (TypeError, ValueError) as exc:
+                return str(exc)
+            self._show_export_dialog("Backup Geral Selado (KRYPH1:)", sealed)
+            return None
+
+        show_input_dialog(
+            "Backup Selado",
+            "Palavra-passe do backup (mín. 8 caracteres):",
+            "",
+            _confirm,
+            confirm_text="Selar e Exportar",
+            hint="frase longa e única...",
+        )
+
+    def _restore_sealed_with_passphrase(self, token: str, passphrase: str) -> str | None:
+        error = self.app.restore_sealed_backup(token, passphrase)
+        if error:
+            return error
+        self.refresh_list()
+        self.app.notify("Backup selado restaurado com sucesso")
+        return None
+
+    def _open_restore_sealed_dialog(self):
+        show_confirm_dialog(
+            "Restaurar backup selado?",
+            "A restauração substituirá toda a coleção atual pela do "
+            "backup selado. Exporte um backup primeiro se quiser "
+            "conservar os dados atuais.",
+            on_confirm=self._show_restore_sealed_json_dialog,
+            confirm_text="Continuar",
+            is_danger=True,
+        )
+
+    def _show_restore_sealed_json_dialog(self):
+        def _on_import(text: str):
+            stripped = text.strip()
+            if not is_sealed_token(stripped):
+                return ("Isto não é um backup selado (KRYPH1:). "
+                        "Para JSON simples use Restaurar Geral.")
+
+            def _confirm(passphrase: str) -> str | None:
+                return self._restore_sealed_with_passphrase(stripped, passphrase)
+
+            show_input_dialog(
+                "Palavra-passe do Backup Selado",
+                "Palavra-passe com que o backup foi selado:",
+                "",
+                _confirm,
+                confirm_text="Restaurar",
+                hint="palavra-passe do selo...",
+            )
+            return None
+
+        show_json_dialog(
+            title="Restaurar Backup Selado (KRYPH1:)",
+            initial_text="",
+            mode="import",
+            on_import=_on_import,
+        )
 
     def _show_export_dialog(self, title: str, payload: str):
         show_json_dialog(
