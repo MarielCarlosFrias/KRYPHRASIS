@@ -139,7 +139,7 @@ class KryphrasisApp(App):
         super().__init__(**kwargs)
         self.repository: AlphabetRepository | None = None
         self._autosave_event = None
-        self._autosave_future: Future | None = None
+        self._autosave_future = None
         self._write_executor = None
         self._state_revision = 0
         self._dirty = False

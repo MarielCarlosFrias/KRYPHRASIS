@@ -18,7 +18,8 @@ dev = [
 
 [tool.mypy]
 python_version = "3.10"
-# A UI/Kivy não é verificada (bindings sem tipos); core e storage sim.
+# Kivy não tem stubs completos: imports em falta são ignorados, mas todo
+# o código nosso (core, storage, ui e main) é verificado.
 ignore_missing_imports = true
 check_untyped_defs = true
 

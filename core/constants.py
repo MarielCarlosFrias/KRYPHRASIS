@@ -34,13 +34,17 @@ CASE_ESCAPE_MARKER: str = "␞"
 # README. Uma cifra de substituição é um enigma, não criptografia: quem
 # analisar frequências (como o Modo B desta app) quebra-a em minutos.
 SECURITY_NOTICE = (
-    "O KRYPHRASIS usa cifras de substituição: são um enigma para brincar e "
-    "aprender, NÃO criptografia segura. Qualquer pessoa com o texto cifrado "
-    "e algum tempo quebra a mensagem por análise de frequências — esta "
-    "própria app faz isso no modo B. Os alfabetos ficam guardados em claro "
-    "no ficheiro local do dispositivo, e caracteres sem mapeamento saem "
-    "como escapes ␟XX reversíveis sem chave. Não guarde segredos reais, "
-    "senhas nem dados pessoais nestas mensagens."
+    "Cifras de substituição são um enigma para brincar e aprender, NÃO "
+    "criptografia segura: qualquer pessoa com o texto cifrado quebra a "
+    "mensagem por análise de frequências — esta própria app faz isso no "
+    "modo B, incluindo o solvedor automático. Os alfabetos ficam guardados "
+    "em claro no ficheiro local e caracteres sem mapeamento saem como "
+    "escapes ␟XX reversíveis sem chave. Para segredos reais use o modo "
+    "selado com palavra-passe (Cifrar → Selar com Palavra-passe, Modo C "
+    "em Decifrar): cifragem autenticada PBKDF2/HMAC da biblioteca "
+    "padrão, cuja segurança depende só da força da palavra-passe — "
+    "escolha uma frase longa e única, guarde-a separada da mensagem e "
+    "nunca a reutilize noutros serviços."
 )
 
 # Pool diversificado de símbolos visuais para geração aleatória de alfabetos

@@ -128,10 +128,39 @@ class KivyIntegrationRegressions(unittest.TestCase):
 
         self.app.decrypt_screen.switch_mode("B")
         self.app.decrypt_screen.set_cipher_text(cipher)
+        # O solvedor corre em segundo plano: bombear o relógio até aplicar.
+        from kivy.clock import Clock
+
         self.app.decrypt_screen.solve_automatically()
+        deadline = time.time() + 15
+        while time.time() < deadline and not self.app.guesses:
+            Clock.tick()
+            time.sleep(0.02)
+        Clock.tick()
         decrypted = self.app.decrypt_screen.decrypted_output.text
         accuracy = sum(a == b for a, b in zip(decrypted, plaintext, strict=False)) / len(plaintext)
         self.assertGreaterEqual(accuracy, 0.9)
+
+    def test_sealed_message_roundtrips_through_decrypt_mode_c(self):
+        from core.secure_cipher import is_sealed_token
+
+        original = "Mensagem secreta 123"
+        self.app.encrypt_screen.input_field.text = original
+        error = self.app.encrypt_screen.seal_with_passphrase("frase longa de teste")
+        self.assertIsNone(error)
+        sealed = self.app.encrypt_screen.output_field.text
+        self.assertTrue(is_sealed_token(sealed))
+
+        self.app.transfer_to_decrypt(sealed)
+        self.assertEqual(self.app.decrypt_screen.mode, "C")
+        self.app.decrypt_screen.secure_passphrase = "frase longa de teste"
+        self.app.decrypt_screen.decrypt_now()
+        self.assertEqual(self.app.decrypt_screen.decrypted_output.text, original)
+
+        self.app.decrypt_screen.secure_passphrase = "palavra-passe errada"
+        self.app.decrypt_screen.decrypt_now()
+        self.assertIn("incorreta", self.app.decrypt_screen.decrypt_error_label.text)
+        self.assertEqual(self.app.decrypt_screen.decrypted_output.text, "")
 
     def test_failed_save_returns_error_instead_of_success(self):
         self.app.repository.save = Mock(side_effect=OSError("disco cheio"))

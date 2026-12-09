@@ -132,7 +132,7 @@ class BackupCompatTests(unittest.TestCase):
 
     def test_security_notice_is_honest(self):
         self.assertIn("análise de frequências", SECURITY_NOTICE)
-        self.assertIn("Não guarde segredos reais", SECURITY_NOTICE)
+        self.assertIn("modo selado com palavra-passe", SECURITY_NOTICE)
 
 
 if __name__ == "__main__":

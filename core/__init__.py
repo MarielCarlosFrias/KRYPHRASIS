@@ -10,6 +10,7 @@ from .cipher import (
     suggest_frequency_guesses,
 )
 from .constants import BASE_CHARS, CHAR_NAMES, RANDOM_SYMBOLS_POOL, WHITESPACE_ESCAPE_PREFIX
+from .secure_cipher import decrypt_with_passphrase, encrypt_with_passphrase, is_sealed_token
 from .solver import solve_substitution
 from .validator import ValidationResult, inspect_mapping
 
@@ -21,11 +22,14 @@ __all__ = [
     "ValidationResult",
     "count_token_frequencies",
     "decrypt_text_with_mapping",
+    "decrypt_with_passphrase",
     "encrypt_text_with_mapping",
+    "encrypt_with_passphrase",
     "generate_identity_mapping",
     "generate_random_mapping",
     "inspect_mapping",
     "invert_mapping",
+    "is_sealed_token",
     "solve_substitution",
     "strip_accents",
     "suggest_frequency_guesses",

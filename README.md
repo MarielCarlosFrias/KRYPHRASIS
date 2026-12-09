@@ -4,7 +4,7 @@
 
 **KRYPHRASIS** (*Kryptos* + *Phrasis*) is a cross-platform substitution cipher and cryptanalysis application built with **Python + Kivy**. It runs natively on **Linux**, **Windows**, and **Android** from a single codebase, storing all alphabets locally with no external servers.
 
-> **Security model — read this:** substitution ciphers are puzzles, not secure cryptography. Anyone with the ciphertext and some time can break a message by frequency analysis (this app's Mode B does exactly that, including an automatic trigram solver). Alphabets are stored **in plaintext** in the local data file, and characters without a mapping are emitted as reversible `␟XX` escapes. Do not use KRYPHRASIS to protect real secrets, passwords, or personal data. For that, use a modern authenticated encryption tool (e.g. age, Signal protocol) instead.
+> **Security model — read this:** substitution ciphers are puzzles, not secure cryptography. Anyone with the ciphertext and some time can break them by frequency analysis (this app's Mode B does exactly that, including an automatic trigram solver, now running in the background). Alphabets are stored **in plaintext** in the local data file, and characters without a mapping are emitted as reversible `␟XX` escapes. For real secrets, use the **sealed mode** instead: *Encrypt → Seal with Passphrase* and *Decrypt Mode C* provide passphrase-based authenticated encryption (PBKDF2-HMAC-SHA256, 600k iterations, encrypt-then-MAC, stdlib only) whose security depends only on passphrase strength — pick a long, unique passphrase and store it separately from the message.
 
 ---
 
@@ -52,6 +52,7 @@ KRYPHRASIS/
 ├── core/
 │   ├── cipher.py                 # Substitution, Caesar, Atbash, frequency & Unicode logic
 │   ├── constants.py              # Base characters, symbol pool & security notice
+│   ├── secure_cipher.py          # Passphrase-sealed authenticated encryption (stdlib only)
 │   ├── solver.py                 # Automatic cryptanalysis (trigram hill-climbing)
 │   └── validator.py              # Mapping validation & conflict detection
 ├── storage/
@@ -62,7 +63,7 @@ KRYPHRASIS/
 │   ├── theme.py                  # Color palette, surface helpers & typography
 │   ├── components/               # AppButton, AppTextInput, AppPopup, Toast & dialogs
 │   └── screens/                  # Editor, Encrypt, Decrypt & Vault screens
-└── tests/                        # Unit & Kivy UI integration test suite (184 tests)
+└── tests/                        # Unit & Kivy UI integration test suite (191 tests)
 ```
 
 ---
@@ -87,8 +88,8 @@ python -m pytest tests -q
 # Lint
 ruff check . --exclude venv,.kivyenv,refapp,.runtime-data
 
-# Types (core + storage; the Kivy UI layer is not type-checked)
-mypy core storage
+# Types (whole codebase; missing Kivy stubs are ignored)
+mypy core storage ui main.py
 
 # Full suite including Kivy UI integration tests (needs a display)
 FRASES_TEST_UI=1 python -m pytest tests -q

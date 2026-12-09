@@ -8,8 +8,9 @@ from kivy.uix.gridlayout import GridLayout
 from kivy.uix.screenmanager import Screen
 from kivy.uix.scrollview import ScrollView
 
+from core.secure_cipher import encrypt_with_passphrase
 from ui.components.buttons import AppButton
-from ui.components.dialogs import show_info_dialog
+from ui.components.dialogs import show_info_dialog, show_input_dialog
 from ui.components.inputs import AppTextInput
 from ui.theme import THEME, apply_surface, format_count, make_label, make_wrapping_label
 
@@ -139,6 +140,13 @@ class EncryptScreen(Screen):
         actions_grid.add_widget(btn_send_decrypt)
         body.add_widget(actions_grid)
 
+        btn_seal = AppButton(
+            text="Selar com Palavra-passe (cifragem autenticada real)",
+            icon_name="lock", variant="emerald_subtle", height=48, font_size=12,
+        )
+        btn_seal.bind(on_release=lambda *_: self.ask_passphrase_and_seal())
+        body.add_widget(btn_seal)
+
         scroll.add_widget(body)
         self.add_widget(scroll)
         Window.bind(width=self._on_window_width)
@@ -200,6 +208,47 @@ class EncryptScreen(Screen):
         self.encrypt_error_label.text = ""
         self.token_count_label.text = format_count(len(value.split()), "token", "tokens")
         self._last_encryption_key = key
+
+    def seal_with_passphrase(self, passphrase: str) -> str | None:
+        """Sela o texto atual; erro legível ou None. Substitui o resultado.
+
+        Fixa a chave da última cifragem de substituição para que um
+        `encrypt_now` imediato (ex.: copiar) não volte a mostrar o
+        texto cifrado por substituição em vez do selo.
+        """
+        text = self.input_field.text
+        if not text:
+            return "Escreva uma mensagem antes de selar."
+        if len(passphrase) < 8:
+            return "Use uma palavra-passe de pelo menos 8 caracteres."
+        sealed = encrypt_with_passphrase(text, passphrase)
+        if self.output_field.text != sealed:
+            self.output_field.text = sealed
+        self.encrypt_error_label.text = ""
+        self.token_count_label.text = format_count(1, "token selado", "tokens selados")
+        self._last_encryption_key = (text, self.remove_accents, dict(self.app.mapping))
+        return None
+
+    def ask_passphrase_and_seal(self):
+        if not self.input_field.text:
+            self.app.notify("Escreva uma mensagem antes de selar", error=True)
+            return
+
+        def _confirm(passphrase: str) -> str | None:
+            error = self.seal_with_passphrase(passphrase)
+            if error:
+                return error
+            self.app.notify("Mensagem selada; só abre com esta palavra-passe")
+            return None
+
+        show_input_dialog(
+            "Selar Mensagem",
+            "Palavra-passe do selo (mín. 8 caracteres):",
+            "",
+            _confirm,
+            confirm_text="Selar",
+            hint="frase longa e única...",
+        )
 
     def paste_input(self):
         try:
