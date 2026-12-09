@@ -26,3 +26,7 @@ alfabetos_secretos.json
 
 # Pasta de referência legada (não inclusa nos builds)
 refapp/
+
+# Relatórios de cobertura locais
+.coverage
+htmlcov/
