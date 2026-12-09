@@ -12,11 +12,10 @@ version = 1.3.0
 # wheel com o hostpython via pyproject_hooks e falha ('No module math'
 # no subprocesso isolado). O Kivy usa os providers SDL2 para PNG/TTF.
 requirements = python3,kivy==2.3.1
-# p4a fixado no último commit com Python 3.11.13 (out/2025, Kivy 2.3.1):
-# o master passou a Python 3.14, incompatível com o C do Kivy 2.3.x;
-# commits mais antigos têm o hostpython partido com o setuptools atual.
-p4a.branch = master
-p4a.commit = 9720dbd5489ebf0e8490a9fb930828f4426b8a20
+# Toolchain p4a atual (master)/hostpython moderno, mas com a receita
+# python3 local fixada em CPython 3.11.13 (ver p4a-recipes/README.md):
+# o master passou a Python 3.14, incompatível com o C do Kivy 2.3.x.
+p4a.local_recipes = ./p4a-recipes
 orientation = all
 fullscreen = 0
 

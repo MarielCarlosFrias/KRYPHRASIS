@@ -57,6 +57,8 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["SIM", "PTH"]
+# Receita copiada do python-for-android (MIT), não é código nosso.
+"p4a-recipes/**" = ["ALL"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
