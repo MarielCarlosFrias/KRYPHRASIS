@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 
 from .constants import CASE_ESCAPE_MARKER, WHITESPACE_ESCAPE_PREFIX
+from .i18n import tr
 
 
 @dataclass
@@ -19,7 +20,7 @@ class ValidationResult:
     def summary(self) -> str:
         """Mensagem resumida para exibição na interface."""
         if not self.is_valid:
-            return "; ".join(self.errors)
+            return "; ".join(tr(error) for error in self.errors)
         return f"Mapeamento válido ({self.mapped_count} símbolos)"
 
 

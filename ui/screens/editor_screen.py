@@ -10,6 +10,7 @@ from kivy.uix.scrollview import ScrollView
 
 from core.cipher import generate_identity_mapping
 from core.constants import BASE_CHARS, CHAR_NAMES
+from core.i18n import tr
 from core.validator import fold_source_key, inspect_mapping
 from ui.components.buttons import AppButton
 from ui.components.dialogs import AppPopup, show_confirm_dialog, show_input_dialog
@@ -274,11 +275,11 @@ class EditorScreen(Screen):
         """Atualiza apenas estados alterados, sem reconstruir nem retirar o foco."""
         val = validation if validation is not None else inspect_mapping(self.app.mapping)
         if val.is_valid:
-            self.summary_label.text = f"[OK] {val.summary}"
+            self.summary_label.text = tr(f"[OK] {tr(val.summary)}")
             self.summary_label.color = THEME["emerald"]
         else:
             problem_count = format_count(len(val.errors), "problema", "problemas")
-            self.summary_label.text = f"[!] {problem_count}: {val.errors[0]}"
+            self.summary_label.text = tr(f"[!] {problem_count}: {tr(val.errors[0])}")
             self.summary_label.color = THEME["crimson"]
 
         self.count_badge.text = format_count(val.mapped_count, "mapeado", "mapeados")

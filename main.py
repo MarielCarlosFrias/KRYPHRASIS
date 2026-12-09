@@ -358,12 +358,12 @@ class KryphrasisApp(App):
     def update_header_status(self, validation=None):
         """Atualiza o resumo visual, reutilizando uma validação já calculada."""
         val = validation if validation is not None else inspect_mapping(self.mapping)
-        valid_mark = "[OK] Válido" if val.is_valid else f"[!] {len(val.errors)} erros"
+        valid_mark = tr("[OK] Válido") if val.is_valid else tr(f"[!] {len(val.errors)} erros")
         name = self.active_alphabet_name
         limit = 18 if Window.width < dp(600) else 32
         display_name = name if len(name) <= limit else f"{name[:limit - 3]}..."
         count = format_count(val.mapped_count, "símbolo", "símbolos")
-        self.header_status.text = f"ATIVO: {display_name}\n{valid_mark} · {count}"
+        self.header_status.text = f"{tr('ATIVO')}: {display_name}\n{valid_mark} · {count}"
         self.header_status.color = THEME["emerald"] if val.is_valid else THEME["crimson"]
         self.header_status.shorten = False
 

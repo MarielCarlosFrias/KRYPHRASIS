@@ -31,6 +31,28 @@ class LanguageStateTests(unittest.TestCase):
         self.assertEqual(other_language("pt"), "en")
         self.assertEqual(other_language("en"), "pt")
 
+    def test_dynamic_patterns_translate(self):
+        set_language("en")
+        cases = {
+            'Alfabeto "Um" guardado e ativo': 'Alphabet "Um" saved and active',
+            "Modelo César (+3) aplicado e guardado": "Caesar (+3) model applied and saved",
+            "3 solved guesses automaticamente; reveja antes de confiar": "3 solved guesses automatically; review before trusting it",
+            "Tokens cifrados repetidos: Δ, Ω": "Repeated cipher tokens: Δ, Ω",
+            'O alfabeto "Um" contém texto inválido.': 'Alphabet "Um" contains invalid text.',
+            "Exportar Alfabeto: Um": "Export Alphabet: Um",
+            "Página 2/5": "Page 2/5",
+            "Mapeamento válido (26 símbolos)": "Valid mapping (26 symbols)",
+            "Não foi possível aceder à área de transferência: x": "Could not access the clipboard: x",
+            "Palavra-passe incorreta ou mensagem selada adulterada.": "Incorrect passphrase or tampered sealed message.",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(tr(source), expected)
+
+    def test_patterns_do_not_apply_in_portuguese(self):
+        set_language("pt")
+        self.assertEqual(tr('Alfabeto "Um" apagado'), 'Alfabeto "Um" apagado')
+
 
 class CatalogCoverageTests(unittest.TestCase):
     """Toda a string estática dos funnels de UI tem entrada no catálogo."""

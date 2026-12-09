@@ -17,15 +17,18 @@
 
 - **Language toggle PT/EN** (`core/i18n.py`): static UI strings are
   translated through the central funnels (`make_label`, `AppButton`,
-  `AppTextInput`, dialogs, toasts) from a PT→EN catalog; switching
+  `AppTextInput`, dialogs, toasts) from a PT→EN catalog, and dynamic
+  interpolated sentences (validator/repository errors, notifications
+  with names/counts) via regex patterns in the same module; switching
   persists the preference and restarts (desktop) or asks for a manual
-  restart (Android). Interpolated/dynamic sentences fall back to the
-  base language — known limitation, covered by the catalog test.
+  restart (Android). Coverage of static strings is enforced by an AST
+  catalog test.
 - **File picker import/export** (Cofre): Kivy FileChooser popup for
   importing alphabet/full-backup/sealed files and exporting sealed
-  backups straight to a chosen folder. On modern Android the chooser
-  can only reach app-accessible folders; clipboard dialogs remain the
-  fallback everywhere.
+  backups straight to a chosen folder. The picker opens in the app's
+  external-files directory on Android (scoped storage), with legacy
+  storage permissions declared for older versions; clipboard dialogs
+  remain the fallback everywhere.
 - **Release automation** (`.github/workflows/release.yml`): tag
   pushes run verify (lint/mypy/tests) → Android APK via Buildozer
   (signed when keystore secrets are set, debug otherwise) + desktop

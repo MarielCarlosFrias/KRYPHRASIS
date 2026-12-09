@@ -13,6 +13,7 @@ from kivy.uix.modalview import ModalView
 from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.widget import Widget
+from kivy.utils import platform
 
 from core.i18n import tr
 from ui.components.buttons import AppButton
@@ -390,6 +391,35 @@ def show_json_dialog(
     return modal
 
 
+def _picker_start_path() -> str:
+    """Pasta inicial acessível: no Android, os ficheiros externos da app.
+
+    O Android moderno (scoped storage) só deixa apps ler/escrever sem
+    permissões especiais nas suas pastas próprias em /sdcard/Android/
+    data/<pacote>/files — é aí que o seletor deve abrir por omissão.
+    Qualquer falha cai para o diretório de dados da app.
+    """
+    if platform == "android":
+        try:
+            from jnius import autoclass
+
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            external_dirs = activity.getExternalFilesDirs(None)
+            if external_dirs is not None and len(external_dirs) > 0:
+                return str(external_dirs[0].getAbsolutePath())
+        except Exception:
+            pass
+        try:
+            from kivy.app import App
+
+            running = App.get_running_app()
+            if running is not None and running.user_data_dir:
+                return str(running.user_data_dir)
+        except Exception:
+            pass
+    return str(Path.home())
+
+
 def show_file_picker(
     title: str,
     on_select: Callable[[str], None],
@@ -405,7 +435,7 @@ def show_file_picker(
     """
     modal, card = _create_modal(title, width_ratio=0.92, height=470)
     chooser = FileChooserIconView(
-        path=str(Path.home()),
+        path=_picker_start_path(),
         dirselect=False,
         multiple=False,
         filters=filters or [],
@@ -413,6 +443,11 @@ def show_file_picker(
         height=dp(250),
     )
     card.add_widget(chooser)
+    if platform == "android":
+        card.add_widget(make_wrapping_label(
+            tr("No Android, escolha uma pasta acessível à aplicação ou use colar texto."),
+            color=THEME["text_secondary"], font_size=11,
+        ))
 
     filename_input = None
     if save_mode:

@@ -19,6 +19,9 @@ android.ndk = 25b
 android.archs = arm64-v8a, armeabi-v7a
 android.accept_sdk_license = True
 android.allow_backup = True
+# Picker de ficheiros em Androids antigos; a partir do Android 11 o
+# acesso sem permissões especiais fica limitado às pastas da própria app.
+android.permissions = READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE
 android.presplash_color = #0D1117
 icon.filename = %(source.dir)s/assets/branding/app_icon.png
 android.adaptive_icon.foreground_432x432 = %(source.dir)s/assets/branding/adaptive_foreground.png

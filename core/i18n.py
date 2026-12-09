@@ -8,10 +8,12 @@ arranque; mudar de idioma guarda a preferência e reinicia a app no
 desktop (no Android pede reinício manual), porque todos os ecrãs são
 construídos uma única vez.
 
-Strings dinâmicas com valores interpolados (ex.: nomes de alfabetos em
-frases) não são traduzidas por esta via e ficam no idioma base —
-_limitação conhecida e aceite_, coberta pelo fallback em `tr`.
+Frases dinâmicas com valores interpolados são traduzidas por padrões
+regex (`PATTERNS`, correspondência total); o que não tiver tradução
+exata nem padrão cai para o texto original em `tr`.
 """
+
+import re
 
 # Catálogo completo das strings estáticas visíveis na interface.
 CATALOG_EN: dict[str, str] = {
@@ -174,6 +176,10 @@ CATALOG_EN: dict[str, str] = {
     "palpites resolvidos": "solved guesses",
     "símbolo": "symbol",
     "símbolos": "symbols",
+    "problema": "problem",
+    "problemas": "problems",
+    "mapeado": "mapped",
+    "mapeados": "mapped",
     "O Modo C abre mensagens seladas (KRYPH1:) criadas em Cifrar → Selar com Palavra-passe.": "Mode C opens sealed messages (KRYPH1:) created in Encrypt → Seal with Passphrase.",
     "Introduza a palavra-passe do selo e prima Decifrar.": "Enter the seal passphrase and press Decrypt.",
     # Fluxos novos: idioma e ficheiros.
@@ -190,6 +196,7 @@ CATALOG_EN: dict[str, str] = {
     "Não foi possível ler o ficheiro": "Could not read the file",
     "Não foi possível guardar o ficheiro": "Could not save the file",
     "Escolha um ficheiro .json ou .txt com o alfabeto/backup.": "Choose a .json or .txt file with the alphabet/backup.",
+    "No Android, escolha uma pasta acessível à aplicação ou use colar texto.": "On Android, pick a folder accessible to the app or use paste instead.",
     "Isto não é um backup selado (KRYPH1:). Para JSON simples use Restaurar Geral.": "This is not a sealed backup (KRYPH1:). For plain JSON use Restore Full.",
     # Mensagens do validador (ValidationResult.summary).
     "Símbolos de origem repetidos (sem distinguir maiúsculas)": "Repeated source symbols (case-insensitive)",
@@ -210,6 +217,71 @@ CATALOG_EN: dict[str, str] = {
     "Salvar": "Save",
     "Escreva aqui...": "Write here...",
 }
+
+# Padrões para frases dinâmicas (com valores interpolados): aplicados por
+# correspondência total quando não há tradução exata no catálogo.
+# Strings exatas fora do catálogo principal (erros de módulos core).
+CATALOG_EN.update({
+    "Palavra-passe incorreta ou mensagem selada adulterada.": "Incorrect passphrase or tampered sealed message.",
+    "Este texto não é uma mensagem selada do KRYPHRASIS (KRYPH1:).": "This text is not a KRYPHRASIS sealed message (KRYPH1:).",
+    "A palavra-passe do selo não pode estar vazia.": "The seal passphrase cannot be empty.",
+    "ATIVO": "ACTIVE",
+})
+
+PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r'Modelo César \(\+3\) aplicado e guardado'), "Caesar (+3) model applied and saved"),
+    (re.compile(r'Modelo ROT-13 aplicado e guardado'), "ROT-13 model applied and saved"),
+    (re.compile(r'Modelo Atbash \(A<->Z\) aplicado e guardado'), "Atbash (A<->Z) model applied and saved"),
+    (re.compile(r'Modelo (.*) aplicado e guardado'), r"\1 model applied and saved"),
+    (re.compile(r'Alfabeto "(.*)" guardado e ativo'), r'Alphabet "\1" saved and active'),
+    (re.compile(r'Alfabeto "(.*)" apagado'), r'Alphabet "\1" deleted'),
+    (re.compile(r'Alfabeto "(.*)" ativado'), r'Alphabet "\1" activated'),
+    (re.compile(r'Alfabeto "(.*)" importado e ativado'), r'Alphabet "\1" imported and activated'),
+    (re.compile(r'(\d+) solved guesses automaticamente; reveja antes de confiar'), r"\1 solved guesses automatically; review before trusting it"),
+    (re.compile(r'(\d+) suggested guesses; reveja e ajuste'), r"\1 suggested guesses; review and adjust"),
+    (re.compile(r'Exportar Alfabeto: (.*)'), r"Export Alphabet: \1"),
+    (re.compile(r'Alfabeto: "(.*)" — Escolher'), r'Alphabet: "\1" — Choose'),
+    (re.compile(r'Escreva o novo nome para "(.*)":'), r'Write the new name for "\1":'),
+    (re.compile(r'Tem a certeza de que quer apagar o alfabeto "(.*)"\?\nPoderá anulá-lo depois com Anular \(Ctrl\+Z\)\.'), r'Are you sure you want to delete alphabet "\1"?\nYou can undo it later with Undo (Ctrl+Z).'),
+    (re.compile(r"Já existe um alfabeto com o nome \"(.*)\"\."), r'An alphabet named "\1" already exists.'),
+    (re.compile(r'Já existe um alfabeto chamado "(.*)"\. O conteúdo guardado desse alfabeto será substituído\.'), r'An alphabet named "\1" already exists. Its saved content will be replaced.'),
+    (re.compile(r"Não foi possível (?:aceder|acessar) à área de transferência: (.*)"), r"Could not access the clipboard: \1"),
+    (re.compile(r"Não foi possível resolver: (.*)"), r"Could not solve: \1"),
+    (re.compile(r"Não foi possível salvar os dados:\n(.*)"), r"Could not save data:\n\1"),
+    (re.compile(r"Não é possível salvar um alfabeto com erros:\n(.*)"), r"Cannot save an alphabet with errors:\n\1"),
+    (re.compile(r"Corrija o alfabeto ativo no separador 'Alfabeto': (.*)"), r"Fix the active alphabet in the 'Alphabet' tab: \1"),
+    (re.compile(r"Corrija o alfabeto antes de o exportar: (.*)"), r"Fix the alphabet before exporting it: \1"),
+    (re.compile(r"Ficheiro de persistência local: (.*)"), r"Local persistence file: \1"),
+    (re.compile(r"FREQUÊNCIAS: (.*)"), r"FREQUENCIES: \1"),
+    (re.compile(r"Página (\d+)/(\d+)"), r"Page \1/\2"),
+    (re.compile(r"ALFABETOS GUARDADOS \((\d+)\)"), r"SAVED ALPHABETS (\1)"),
+    (re.compile(r"\[OK\] (.*)"), r"[OK] \1"),
+    (re.compile(r"\[!\] (\d+): (.*)"), r"[!] \1: \2"),
+    (re.compile(r"\[!\] (\d+) erros"), r"[!] \1 errors"),
+    (re.compile(r"Mapeamento válido \((\d+) símbolos\)"), r"Valid mapping (\1 symbols)"),
+    (re.compile(r"Tokens cifrados repetidos: (.*)"), r"Repeated cipher tokens: \1"),
+    (re.compile(r"Tokens não podem usar os códigos reservados (.*) ou (.*)"), r"Tokens cannot use the reserved codes \1 or \2"),
+    (re.compile(r'A chave JSON "(.*)" aparece mais de uma vez\.'), r'The JSON key "\1" appears more than once.'),
+    (re.compile(r'Há alfabetos com o nome normalizado "(.*)" repetido\.'), r'There are alphabets with the repeated normalized name "\1".'),
+    (re.compile(r'Há alfabetos locais com o nome normalizado "(.*)" repetido\.'), r'There are local alphabets with the repeated normalized name "\1".'),
+    (re.compile(r'Há mais de um alfabeto com o nome normalizado "(.*)"\.'), r'There is more than one alphabet with the normalized name "\1".'),
+    (re.compile(r'Há palpites com o nome normalizado "(.*)" repetido no ficheiro\.'), r'There are guesses with the repeated normalized name "\1" in the file.'),
+    (re.compile(r'O alfabeto "(.*)" contém texto inválido para UTF-8\.'), r'Alphabet "\1" contains text invalid for UTF-8.'),
+    (re.compile(r'O alfabeto "(.*)" contém texto inválido\.'), r'Alphabet "\1" contains invalid text.'),
+    (re.compile(r'Palpite inválido no alfabeto "(.*)"\.'), r'Invalid guess in alphabet "\1".'),
+    (re.compile(r'Palpites inválidos ou órfãos no alfabeto "(.*)"\.'), r'Invalid or orphan guesses in alphabet "\1".'),
+    (re.compile(r'o alfabeto "(.*)" contém valores inválidos e foi ignorado'), r'alphabet "\1" contains invalid values and was ignored'),
+    (re.compile(r'palpites inválidos ou órfãos em "(.*)" foram ignorados'), r'invalid or orphan guesses in "\1" were ignored'),
+    (re.compile(r'um palpite inválido em "(.*)" foi ignorado'), r'an invalid guess in "\1" was ignored'),
+    (re.compile(r'Falha ao persistir dados no disco: (.*)'), r'Failed to persist data to disk: \1'),
+    (re.compile(r'Os dados contêm valores que não podem ser gravados: (.*)'), r'The data contains values that cannot be saved: \1'),
+    (re.compile(r'A versão (.*) dos dados locais não é suportada; o ficheiro está protegido contra reescrita\.'), r'Local data version \1 is not supported; the file is protected against rewriting.'),
+    (re.compile(r'Versão de backup não suportada: (.*)\.'), r'Unsupported backup version: \1.'),
+    (re.compile(r"Parte do ficheiro local não pôde ser lida\. Revise os alfabetos disponíveis e, se necessário, restaure um backup no separador Cofre antes de fazer alterações\.\n\nDetalhe: (.*)"), r"Part of the local file could not be read. Review the available alphabets and, if needed, restore a backup in the Vault tab before making changes.\n\nDetail: \1"),
+    (re.compile(r"Não foi possível guardar a gravação anterior"), "Could not save the previous write"),
+    (re.compile(r"Fonte de símbolos em falta: (.*)"), r"Symbol font missing: \1"),
+    (re.compile(r"ATIVO: (.*)"), r"ACTIVE: \1"),
+]
 
 _current_language = "pt"
 
@@ -235,7 +307,19 @@ def other_language(language: str | None = None) -> str:
 
 
 def tr(text: str) -> str:
-    """Traduz uma string estática do português-base para o idioma ativo."""
-    if _current_language == "en":
-        return CATALOG_EN.get(text, text)
+    """Traduz uma string do português-base para o idioma ativo.
+
+    Correspondência exata no catálogo primeiro; depois os padrões
+    dinâmicos (frases com valores interpolados). Sem correspondência,
+    devolve o texto original.
+    """
+    if _current_language != "en":
+        return text
+    exact = CATALOG_EN.get(text)
+    if exact is not None:
+        return exact
+    for pattern, replacement in PATTERNS:
+        match = pattern.fullmatch(text)
+        if match:
+            return match.expand(replacement)
     return text

@@ -619,7 +619,7 @@ class DecryptScreen(Screen):
         except ValueError as exc:
             if self.decrypted_output.text:
                 self.decrypted_output.text = ""
-            self.decrypt_error_label.text = str(exc)
+            self.decrypt_error_label.text = tr(str(exc))
             self._remember_decryption_state()
             return
         if self.decrypted_output.text != result:

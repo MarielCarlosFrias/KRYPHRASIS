@@ -13,7 +13,7 @@ from kivy.utils import platform
 
 from core import __version__
 from core.constants import SECURITY_NOTICE
-from core.i18n import get_language, other_language
+from core.i18n import get_language, other_language, tr
 from core.secure_cipher import is_sealed_token
 from ui.components.buttons import AppButton
 from ui.components.dialogs import (
@@ -197,7 +197,7 @@ class VaultScreen(Screen):
             self.name_input.text = active
         self._last_active_name = active
         self.cards_container.clear_widgets()
-        self.alphabets_header.text = f"ALFABETOS GUARDADOS ({len(saved)})"
+        self.alphabets_header.text = tr(f"ALFABETOS GUARDADOS ({len(saved)})")
 
         for name, mapping in saved.items():
             is_active = (name == active)
@@ -334,7 +334,7 @@ class VaultScreen(Screen):
 
         show_confirm_dialog(
             title="Confirmar Remoção",
-            message=f'Tem a certeza de que quer apagar o alfabeto "{name}"?\nEsta ação não pode ser desfeita.',
+            message=f'Tem a certeza de que quer apagar o alfabeto "{name}"?\nPoderá anulá-lo depois com Anular (Ctrl+Z).',
             on_confirm=_do_delete,
             confirm_text="Sim, apagar",
             is_danger=True,
