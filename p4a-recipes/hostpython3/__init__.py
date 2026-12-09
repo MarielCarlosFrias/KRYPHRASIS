@@ -32,7 +32,7 @@ class HostPython3Recipe(Recipe):
         :class:`~pythonforandroid.python.HostPythonRecipe`
     """
 
-    version = "3.12.7  # local: ver p4a-recipes/README.md"
+    version = '3.12.7'  # local: ver p4a-recipes/README.md
 
     url = "https://github.com/python/cpython/archive/refs/tags/v{version}.tar.gz"
     """The default url to download our host python recipe. This url will
