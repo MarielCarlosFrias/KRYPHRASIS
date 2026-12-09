@@ -8,7 +8,7 @@ source.include_exts = py,json,png,jpg,kv,atlas,ttf,txt
 source.exclude_dirs = tests, venv, .venv, .kivyenv, refapp, .runtime-data, .pytest_cache
 source.exclude_patterns = *.pyc, *.tmp, *~, .*
 version = 1.2.0
-requirements = python3,kivy==2.3.0
+requirements = python3,kivy==2.3.0,pillow
 orientation = all
 fullscreen = 0
 
@@ -21,6 +21,8 @@ android.accept_sdk_license = True
 android.allow_backup = True
 android.presplash_color = #0D1117
 icon.filename = %(source.dir)s/assets/branding/app_icon.png
+android.adaptive_icon.foreground_432x432 = %(source.dir)s/assets/branding/adaptive_foreground.png
+android.adaptive_icon.background_432x432 = %(source.dir)s/assets/branding/adaptive_background.png
 presplash.filename = %(source.dir)s/assets/branding/banner.png
 
 [buildozer]

@@ -20,7 +20,9 @@ class EncryptScreen(Screen):
     def __init__(self, app_controller, **kwargs):
         super().__init__(**kwargs)
         self.app = app_controller
-        self.remove_accents = True
+        # A remoção de acentos destrói informação (ção → cao): só acontece se o
+        # utilizador a pedir, e a escolha fica guardada entre sessões.
+        self.remove_accents = bool(app_controller.prefs.get("remove_accents", False))
         self._encrypt_event = None
         self._last_encryption_key = None
         self._build_ui()
@@ -140,6 +142,7 @@ class EncryptScreen(Screen):
         scroll.add_widget(body)
         self.add_widget(scroll)
         Window.bind(width=self._on_window_width)
+        self._sync_accents_button()
 
     def _on_window_width(self, _window, width: int):
         self.cards_grid.cols = 2 if width >= dp(720) else 1
@@ -151,13 +154,17 @@ class EncryptScreen(Screen):
 
     def _toggle_accents(self):
         self.remove_accents = not self.remove_accents
+        self._sync_accents_button()
+        self.app.set_preference("remove_accents", self.remove_accents)
+        self.encrypt_now()
+
+    def _sync_accents_button(self):
         if self.remove_accents:
             self.btn_accents_toggle.text = "Remover acentos (Á→A, Ç→C): ON"
             self.btn_accents_toggle.set_variant("emerald_subtle")
         else:
             self.btn_accents_toggle.text = "Remover acentos: OFF (Manter originais)"
             self.btn_accents_toggle.set_variant("outline")
-        self.encrypt_now()
 
     def _on_input_change(self, _instance, value: str):
         self.app.encrypt_source_text = value

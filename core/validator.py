@@ -2,7 +2,6 @@
 import unicodedata
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Dict, List, Set
 
 from .constants import CASE_ESCAPE_MARKER, WHITESPACE_ESCAPE_PREFIX
 
@@ -12,8 +11,8 @@ class ValidationResult:
     """Resultado da inspeção de um alfabeto secreto."""
 
     is_valid: bool
-    errors: List[str] = field(default_factory=list)
-    conflict_keys: Set[str] = field(default_factory=set)
+    errors: list[str] = field(default_factory=list)
+    conflict_keys: set[str] = field(default_factory=set)
     mapped_count: int = 0
 
     @property
@@ -36,13 +35,13 @@ def fold_source_key(value: str) -> str:
     return unicodedata.normalize("NFC", normalized.casefold())
 
 
-def inspect_mapping(mapping: Dict[str, str]) -> ValidationResult:
+def inspect_mapping(mapping: dict[str, str]) -> ValidationResult:
     """Analisa duplicados, ambiguidades do protocolo e Unicode inválido."""
-    token_to_keys: Dict[str, List[str]] = {}
-    key_casefold_buckets: Dict[str, List[str]] = {}
-    malformed_keys: List[str] = []
-    whitespace_only_tokens: List[str] = []
-    invalid_unicode_keys: List[str] = []
+    token_to_keys: dict[str, list[str]] = {}
+    key_casefold_buckets: dict[str, list[str]] = {}
+    malformed_keys: list[str] = []
+    whitespace_only_tokens: list[str] = []
+    invalid_unicode_keys: list[str] = []
 
     for raw_key, raw_value in mapping.items():
         key = str(raw_key)
@@ -71,10 +70,10 @@ def inspect_mapping(mapping: Dict[str, str]) -> ValidationResult:
         if t.startswith(WHITESPACE_ESCAPE_PREFIX) or CASE_ESCAPE_MARKER in t
     ]
 
-    conflict_keys: Set[str] = {k for t in duplicate_tokens for k in token_to_keys[t]}
+    conflict_keys: set[str] = {k for t in duplicate_tokens for k in token_to_keys[t]}
     conflict_keys.update(k for t in spaced_tokens for k in token_to_keys[t])
 
-    errors: List[str] = []
+    errors: list[str] = []
     if duplicate_keys:
         errors.append("Símbolos de origem repetidos (sem distinguir maiúsculas)")
         conflict_keys.update(k for keys in duplicate_keys for k in keys)

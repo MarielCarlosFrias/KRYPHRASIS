@@ -1,9 +1,10 @@
 """Cifra de substituição com tokens, Unicode e preservação da escrita."""
+import itertools
 import random
 import string
 import unicodedata
 from collections import Counter
-from typing import Dict, List, Optional, Tuple
+from typing import Literal, cast
 
 from .constants import (
     BASE_CHARS,
@@ -18,7 +19,7 @@ def strip_accents(text: str) -> str:
     """Remove só diacríticos, sem decompor sílabas ou outros caracteres."""
     if not text:
         return ""
-    result: List[str] = []
+    result: list[str] = []
     for char in text:
         decomposed = unicodedata.normalize("NFD", char)
         without_marks = "".join(
@@ -30,7 +31,7 @@ def strip_accents(text: str) -> str:
     return "".join(result)
 
 
-def _split_case_metadata(token: str) -> Optional[Tuple[str, str, str]]:
+def _split_case_metadata(token: str) -> tuple[str, str, str] | None:
     """Separa caixa e forma Unicode sem ambiguar máscaras hexadecimais antigas."""
     base, separator, metadata = token.rpartition(CASE_ESCAPE_MARKER)
     if not separator or not base or not metadata:
@@ -51,7 +52,12 @@ def _case_base_token(token: str) -> str:
     return metadata[0] if metadata is not None else token
 
 
-def count_token_frequencies(text: str) -> List[Tuple[str, int]]:
+def base_token(token: str) -> str:
+    """Versão pública de `_case_base_token`, para o solvedor e a UI."""
+    return _case_base_token(token)
+
+
+def count_token_frequencies(text: str) -> list[tuple[str, int]]:
     """Conta tokens, agrupando variantes que só diferem nos metadados de caixa."""
     if not text:
         return []
@@ -63,8 +69,8 @@ PORTUGUESE_FREQUENCY_ORDER = "AEOSRINDMUTCLPVGHQBFZJXKYW"
 
 
 def suggest_frequency_guesses(
-    frequencies: List[Tuple[str, int]], existing: Optional[Dict[str, str]] = None
-) -> Dict[str, str]:
+    frequencies: list[tuple[str, int]], existing: dict[str, str] | None = None
+) -> dict[str, str]:
     """Sugere letras frequentes sem substituir nem repetir escolhas manuais."""
     suggested = dict(existing or {})
     used_letters = {
@@ -84,9 +90,9 @@ def suggest_frequency_guesses(
     return suggested
 
 
-def _build_match_trie(valid_pairs: Dict[str, str]) -> Dict[str, object]:
+def _build_match_trie(valid_pairs: dict[str, str]) -> dict[str, object]:
     """Indexa origens por casefold+NFC; cada terminal guarda a chave original."""
-    root: Dict[str, object] = {}
+    root: dict[str, object] = {}
     for key in valid_pairs:
         node = root
         for symbol in fold_source_key(key):
@@ -100,7 +106,7 @@ def _build_match_trie(valid_pairs: Dict[str, str]) -> Dict[str, object]:
     return root
 
 
-def _text_segments(text: str) -> List[Tuple[int, int, str]]:
+def _text_segments(text: str) -> list[tuple[int, int, str]]:
     """Agrupa composições canónicas e conserva os intervalos originais."""
     if not text:
         return []
@@ -122,16 +128,16 @@ def _text_segments(text: str) -> List[Tuple[int, int, str]]:
     boundaries.append(len(text))
     return [
         (start, end, fold_source_key(text[start:end]))
-        for start, end in zip(boundaries, boundaries[1:])
+        for start, end in itertools.pairwise(boundaries)
     ]
 
 
 def _longest_segment_match(
-    trie: Dict[str, object], segments: List[Tuple[int, int, str]], start: int
-) -> Tuple[Optional[str], int, int]:
+    trie: dict[str, object], segments: list[tuple[int, int, str]], start: int
+) -> tuple[str | None, int, int]:
     """Procura segmentos completos e informa até onde a trie foi examinada."""
     node = trie
-    matched: Optional[str] = None
+    matched: str | None = None
     matched_segment = start
     examined_stop = segments[start][1]
     for index in range(start, len(segments)):
@@ -153,15 +159,15 @@ def _longest_segment_match(
 
 
 def _longest_composed_prefix_match(
-    trie: Dict[str, object], text: str, start: int, stop: int, source_limit: int
-) -> Tuple[Optional[str], int]:
+    trie: dict[str, object], text: str, start: int, stop: int, source_limit: int
+) -> tuple[str | None, int]:
     """Reconhece prefixos canónicos sem varrer sufixos longos irrelevantes."""
     # NFD limita a decomposição; casefold expande um carácter em no máximo 3.
     # Origens maiores que esse limite não podem ser equivalentes a nenhuma chave.
     stop = min(stop, start + source_limit)
     for end in range(stop - 1, start, -1):
         node = trie
-        matched: Optional[str] = None
+        matched: str | None = None
         for symbol in fold_source_key(text[start:end]):
             child = node.get(symbol)
             if not isinstance(child, dict):
@@ -178,11 +184,11 @@ def _longest_composed_prefix_match(
 
 
 def _longest_character_match(
-    trie: Dict[str, object], text: str, start: int, stop: int
-) -> Tuple[Optional[str], int]:
+    trie: dict[str, object], text: str, start: int, stop: int
+) -> tuple[str | None, int]:
     """Fallback para correspondências parciais antes de marcas combinantes."""
     node = trie
-    matched: Optional[str] = None
+    matched: str | None = None
     matched_end = start
     cursor = start
     while cursor < stop:
@@ -223,14 +229,15 @@ def _restore_case(source: str, mask: int) -> str:
     )
 
 
-def _encode_matched_token(token: str, raw: str, source: str) -> Optional[str]:
+def _encode_matched_token(token: str, raw: str, source: str) -> str | None:
     """Guarda caixa e forma Unicode apenas quando a origem for reconstruível."""
     if raw == source:
         return token
     mask = _lowercase_mask(raw)
     if _restore_case(source, mask) == raw:
         return f"{token}{CASE_ESCAPE_MARKER}{mask:X}"
-    for prefix, form in (("NFC", "NFC"), ("NFD", "NFD")):
+    form_pairs: tuple[tuple[str, Literal["NFC", "NFD"]], ...] = (("NFC", "NFC"), ("NFD", "NFD"))
+    for prefix, form in form_pairs:
         normalized_source = unicodedata.normalize(form, source)
         if _restore_case(normalized_source, mask) == raw:
             return f"{token}{CASE_ESCAPE_MARKER}{prefix}{mask:X}"
@@ -243,7 +250,7 @@ def _escape_literal(char: str) -> str:
 
 
 def encrypt_text_with_mapping(
-    mapping: Dict[str, str],
+    mapping: dict[str, str],
     text: str,
     remove_accents: bool = False,
 ) -> str:
@@ -251,6 +258,9 @@ def encrypt_text_with_mapping(
 
     Tokens são separados por espaços. O formato antigo permanece compatível;
     o marcador de caixa só é adicionado quando a origem difere da chave guardada.
+    Caracteres sem correspondência no alfabeto (acentos, emoji, pontuação não
+    mapeada, espaços) nunca aparecem em claro: saem como escape reservado
+    "␟XX", que a decifragem volta a converter no carácter original.
     """
     if not text:
         return ""
@@ -263,11 +273,8 @@ def encrypt_text_with_mapping(
         if str(key) and str(value).strip()
     }
     trie = _build_match_trie(valid_pairs)
-    reserved_single_chars = {
-        token for token in valid_pairs.values() if len(token) == 1
-    }
 
-    out: List[str] = []
+    out: list[str] = []
     if text.isascii():
         # NFC/NFD não alteram ASCII: evite segmentação e normalize só as chaves.
         pos = 0
@@ -282,15 +289,9 @@ def encrypt_text_with_mapping(
                     out.append(encoded)
                 pos = matched_end
                 continue
-            char = text[pos]
-            if (
-                char.isspace()
-                or char in (WHITESPACE_ESCAPE_PREFIX, CASE_ESCAPE_MARKER)
-                or char in reserved_single_chars
-            ):
-                out.append(_escape_literal(char))
-            else:
-                out.append(char)
+            # Sem correspondência, nada fica em claro: o carácter sai como
+            # escape reservado (␟XX) e volta a ser legível na decifragem.
+            out.append(_escape_literal(text[pos]))
             pos += 1
         return " ".join(out)
 
@@ -334,21 +335,15 @@ def encrypt_text_with_mapping(
             pos = matched_end
             continue
 
-        char = text[pos]
-        if (
-            char.isspace()
-            or char in (WHITESPACE_ESCAPE_PREFIX, CASE_ESCAPE_MARKER)
-            or char in reserved_single_chars
-        ):
-            out.append(_escape_literal(char))
-        else:
-            out.append(char)
+        # Sem correspondência, nada fica em claro: o carácter sai como escape
+        # reservado (␟XX) e volta a ser legível na decifragem.
+        out.append(_escape_literal(text[pos]))
         pos += 1
 
     return " ".join(out)
 
 
-def _decode_literal(token: str) -> Optional[str]:
+def _decode_literal(token: str) -> str | None:
     if not token.startswith(WHITESPACE_ESCAPE_PREFIX):
         return None
     digits = token[len(WHITESPACE_ESCAPE_PREFIX):]
@@ -363,7 +358,7 @@ def _decode_literal(token: str) -> Optional[str]:
         return None
 
 
-def _decode_token(token: str, reverse_map: Dict[str, str]) -> str:
+def _decode_token(token: str, reverse_map: dict[str, str]) -> str:
     # A intenção explícita do utilizador precede a interpretação de escapes.
     if token in reverse_map:
         return reverse_map[token]
@@ -377,8 +372,8 @@ def _decode_token(token: str, reverse_map: Dict[str, str]) -> str:
         base, form, mask_digits = metadata
         if base in reverse_map:
             source = reverse_map[base]
-            if form:
-                source = unicodedata.normalize(form, source)
+            if form in ("NFC", "NFD"):
+                source = unicodedata.normalize(cast(Literal["NFC", "NFD"], form), source)
             try:
                 return _restore_case(source, int(mask_digits, 16))
             except ValueError:
@@ -386,7 +381,7 @@ def _decode_token(token: str, reverse_map: Dict[str, str]) -> str:
     return token
 
 
-def decrypt_text_with_mapping(text: str, reverse_map: Dict[str, str]) -> str:
+def decrypt_text_with_mapping(text: str, reverse_map: dict[str, str]) -> str:
     """Decifra tokens novos ou antigos e desfaz escapes sem perdas."""
     if not text:
         return ""
@@ -403,12 +398,12 @@ def decrypt_text_with_mapping(text: str, reverse_map: Dict[str, str]) -> str:
     return "".join(_decode_token(token, reverse_map) for token in text.split())
 
 
-def invert_mapping(mapping: Dict[str, str]) -> Optional[Dict[str, str]]:
+def invert_mapping(mapping: dict[str, str]) -> dict[str, str] | None:
     """Inverte o mapeamento apenas se o resultado continuar válido."""
     if not inspect_mapping(mapping).is_valid:
         return None
 
-    inverted: Dict[str, str] = {}
+    inverted: dict[str, str] = {}
     for key, value in mapping.items():
         token = str(value).strip()
         if token:
@@ -421,9 +416,9 @@ def invert_mapping(mapping: Dict[str, str]) -> Optional[Dict[str, str]]:
     return inverted
 
 
-def _clean_source_chars(chars: Optional[List[str]]) -> List[str]:
+def _clean_source_chars(chars: list[str] | None) -> list[str]:
     source = BASE_CHARS if chars is None else chars
-    clean: List[str] = []
+    clean: list[str] = []
     seen = set()
     for raw_char in source:
         char = str(raw_char)
@@ -451,12 +446,12 @@ def _is_safe_token(token: str) -> bool:
 
 
 def generate_random_mapping(
-    chars: Optional[List[str]] = None,
-    pool: Optional[List[str]] = None,
-) -> Dict[str, str]:
+    chars: list[str] | None = None,
+    pool: list[str] | None = None,
+) -> dict[str, str]:
     """Gera tokens únicos e seguros, mesmo com pools personalizadas adversas."""
     target_chars = _clean_source_chars(chars)
-    symbols: List[str] = []
+    symbols: list[str] = []
     seen = set()
     for raw_symbol in (RANDOM_SYMBOLS_POOL if pool is None else pool):
         token = str(raw_symbol).strip()
@@ -482,10 +477,10 @@ def generate_random_mapping(
     return {char: symbols[index] for index, char in enumerate(target_chars)}
 
 
-def generate_identity_mapping(chars: Optional[List[str]] = None) -> Dict[str, str]:
+def generate_identity_mapping(chars: list[str] | None = None) -> dict[str, str]:
     """Cria o mapeamento normal 1:1 com tokens sempre válidos e únicos."""
     target_chars = _clean_source_chars(chars)
-    result: Dict[str, str] = {}
+    result: dict[str, str] = {}
     used = set()
     serial = 0
 
@@ -503,10 +498,10 @@ def generate_identity_mapping(chars: Optional[List[str]] = None) -> Dict[str, st
 
 
 def _assign_unique_tokens(
-    target_chars: List[str], preferred_fn
-) -> Dict[str, str]:
+    target_chars: list[str], preferred_fn
+) -> dict[str, str]:
     """Atribui tokens únicos garantindo segurança contra colisões e escapes."""
-    result: Dict[str, str] = {}
+    result: dict[str, str] = {}
     used = set()
     serial = 0
 
@@ -523,8 +518,8 @@ def _assign_unique_tokens(
 
 
 def generate_caesar_mapping(
-    shift: int = 3, chars: Optional[List[str]] = None
-) -> Dict[str, str]:
+    shift: int = 3, chars: list[str] | None = None
+) -> dict[str, str]:
     """Gera cifra de César deslocando letras A-Z e dígitos 0-9."""
     target_chars = _clean_source_chars(chars)
     letters = string.ascii_uppercase
@@ -543,7 +538,7 @@ def generate_caesar_mapping(
     return _assign_unique_tokens(target_chars, _shift_char)
 
 
-def generate_atbash_mapping(chars: Optional[List[str]] = None) -> Dict[str, str]:
+def generate_atbash_mapping(chars: list[str] | None = None) -> dict[str, str]:
     """Gera cifra Atbash espelhando A<->Z e 0<->9."""
     target_chars = _clean_source_chars(chars)
     letters = string.ascii_uppercase

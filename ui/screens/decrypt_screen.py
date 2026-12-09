@@ -1,5 +1,4 @@
 """Decifragem por alfabeto ou por palpites com frequências paginadas."""
-from typing import Dict, Optional
 
 from kivy.clock import Clock
 from kivy.core.clipboard import Clipboard
@@ -12,10 +11,18 @@ from kivy.uix.screenmanager import Screen
 from kivy.uix.scrollview import ScrollView
 
 from core.cipher import count_token_frequencies, suggest_frequency_guesses
+from core.solver import solve_substitution
 from ui.components.buttons import AppButton
 from ui.components.dialogs import AppPopup, show_info_dialog
 from ui.components.inputs import AppTextInput
-from ui.theme import SYMBOL_FONT, THEME, apply_surface, format_count, make_label, make_wrapping_label
+from ui.theme import (
+    SYMBOL_FONT,
+    THEME,
+    apply_surface,
+    format_count,
+    make_label,
+    make_wrapping_label,
+)
 
 
 class DecryptScreen(Screen):
@@ -27,9 +34,9 @@ class DecryptScreen(Screen):
         super().__init__(**kwargs)
         self.app = app_controller
         self.mode = "A"
-        self.guesses: Dict[str, str] = {}
-        self.guess_inputs: Dict[str, AppTextInput] = {}
-        self.guess_grid: Optional[GridLayout] = None
+        self.guesses: dict[str, str] = {}
+        self.guess_inputs: dict[str, AppTextInput] = {}
+        self.guess_grid: GridLayout | None = None
         self._guess_refresh_event = None
         self._decrypt_event = None
         self._guess_page = 0
@@ -215,8 +222,9 @@ class DecryptScreen(Screen):
             self.guesses_container.clear_widgets()
             self.guess_inputs.clear()
             self.guess_grid = None
+            # Nada de disabled num BoxLayout: o Kivy só honra disabled em
+            # comportamentos de botão. Esconder e esvaziar já é suficiente.
             self.guesses_container.opacity = 0
-            self.guesses_container.disabled = True
             self.guesses_container.height = 0
             return
 
@@ -298,6 +306,13 @@ class DecryptScreen(Screen):
         guess_actions.add_widget(btn_clear_guesses)
         self.guesses_container.add_widget(guess_actions)
 
+        self.btn_solve_guesses = AppButton(
+            text="Resolver Automaticamente", icon_name="sparkles",
+            variant="primary", height=48, font_size=11,
+        )
+        self.btn_solve_guesses.bind(on_release=lambda *_: self.solve_automatically())
+        self.guesses_container.add_widget(self.btn_solve_guesses)
+
         if page_count > 1:
             pager = GridLayout(cols=3, size_hint_y=None, height=dp(48), spacing=dp(8))
             previous = AppButton(text="Anterior", variant="secondary", height=48, font_size=11)
@@ -366,6 +381,28 @@ class DecryptScreen(Screen):
         count_text = format_count(added, "palpite sugerido", "palpites sugeridos")
         self.app.notify(f"{count_text}; reveja e ajuste")
 
+    def solve_automatically(self):
+        """Resolve a substituição por trigramas, respeitando palpites manuais."""
+        text = self.cipher_input.text
+        if not count_token_frequencies(text):
+            self.app.notify("Cole um texto cifrado antes de resolver", error=True)
+            return
+        solved = solve_substitution(text, self.app.guesses)
+        if not solved:
+            self.app.notify("Não foi possível resolver este texto", error=True)
+            return
+        merged = {**self.app.guesses, **solved}
+        added = sum(1 for token, value in solved.items()
+                    if self.app.guesses.get(token) != value)
+        if not added or not self.app.set_guesses(merged):
+            self.app.notify("Os palpites já correspondem à resolução automática")
+            return
+        self.guesses = dict(self.app.guesses)
+        self._rebuild_guess_fields()
+        self.decrypt_now()
+        count_text = format_count(added, "palpite resolvido", "palpites resolvidos")
+        self.app.notify(f"{count_text} automaticamente; reveja antes de confiar")
+
     def _clear_all_guesses(self):
         self.app.clear_guesses()
         self.guesses = {}
@@ -412,10 +449,10 @@ class DecryptScreen(Screen):
         if self._decryption_key() == self._last_decryption_key:
             self._cancel_guess_refresh()
             return
-        if self._guess_refresh_event is not None:
-            self._cancel_guess_refresh()
-            if self.mode == "B":
-                self._rebuild_guess_fields()
+        # A grelha de palpites é grande (até 40 linhas por página): reconstruí-la
+        # aqui significaria recriá-la a cada tecla. Quem muda o texto cifrado
+        # agenda _refresh_guesses com um debounce maior, e essa é a única
+        # reconstrução necessária — a decifragem pode correr já.
 
         text = self.cipher_input.text
         error = self.app.get_mapping_error() if self.mode == "A" else None

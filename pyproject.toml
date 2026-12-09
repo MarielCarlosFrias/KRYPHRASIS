@@ -16,9 +16,46 @@ dev = [
     "mypy>=1.9.0",
 ]
 
+[tool.mypy]
+python_version = "3.10"
+# A UI/Kivy não é verificada (bindings sem tipos); core e storage sim.
+ignore_missing_imports = true
+check_untyped_defs = true
+
 [tool.ruff]
 line-length = 100
 target-version = "py310"
+
+[tool.ruff.lint]
+# Conjunto explicito: as predefinições do Ruff recente cobrem centenas de
+# regras que nunca foram escolhidas para este projeto.
+select = [
+    "F",    # pyflakes: erros reais
+    "E",    # estilo básico (pycodestyle)
+    "W",    # espaços e linhas
+    "I",    # ordem dos imports
+    "B",    # bugbear: armadilhas reais
+    "UP",   # pyupgrade: sintoma moderna para py3.10+
+    "SIM",  # simplificações seguras
+    "C4",   # comprehensions
+    "RET",  # returns consistentes
+    "TRY",  # exceções bem lançadas
+    "PTH",  # pathlib em vez de os.path
+    "RUF",  # regras próprias do Ruff
+]
+ignore = [
+    "E501",   # comprimento de linha: gerido pela equipa, não pelo linter
+    "TRY003", # mensagens longas em exceções são a norma aqui
+    "RET504", # variável antes do return melhora a leitura em vários locais
+    "TRY301", # o repositório lança erros dentro de blocos try para os traduzir
+    "RUF001",
+    "RUF002", # acentos e símbolos gregos são dados de teste, não confusões
+    "SIM105", # supressão explícita de OSError fica mais legível no contexto
+    "TRY004", # ValueError com mensagem para o utilizador, não TypeError genérico
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["SIM", "PTH"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

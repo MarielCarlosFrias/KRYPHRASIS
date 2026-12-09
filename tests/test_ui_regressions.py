@@ -10,8 +10,12 @@ from unittest.mock import Mock, patch
 UI_ENABLED = os.environ.get("FRASES_TEST_UI") == "1"
 if UI_ENABLED:
     from kivy.metrics import dp
+    from kivy.uix.label import Label
+    from kivy.uix.modalview import ModalView
 
     import main
+    from ui.components.buttons import AppButton
+    from ui.components.inputs import AppTextInput
 
 
 @unittest.skipUnless(UI_ENABLED, "Defina FRASES_TEST_UI=1 para executar a integração Kivy")
@@ -21,7 +25,7 @@ class KivyIntegrationRegressions(unittest.TestCase):
         self.path = Path(self.temp_dir.name) / "ui-data.json"
         test_case = self
 
-        class TestableApp(main.FrasesSecretasApp):
+        class TestableApp(main.KryphrasisApp):
             @property
             def storage_file_path(self):
                 return test_case.path
@@ -103,8 +107,34 @@ class KivyIntegrationRegressions(unittest.TestCase):
         self.assertEqual(self.app.active_alphabet_name, "Cifra inicial (2)")
         self.assertEqual(self.app.saved_alphabets["Cifra inicial"], original)
 
+    def test_solver_resolves_cipher_in_decrypt_mode_b(self):
+        from core.cipher import encrypt_text_with_mapping
+
+        plaintext = (
+            "A CIDADE ACORDOU CEDO COM O BARULHO DOS AUTOCARROS E O CHEIRO "
+            "A PAO QUENTE QUE VINHA DA PADARIA DA ESQUINA ONDE O SENHOR "
+            "MANUEL COMPRAVA TODAS AS MANHAS O PAO PARA A FAMILIA ANTES DE "
+            "IR PARA O TRABALHO PERTO DA ESTACAO DE COMBOIOS DA VILA"
+        )
+        symbols = ["Δ", "Ω", "Ψ", "Φ", "Σ", "Λ", "Θ", "Ξ", "Π", "¥", "€", "£",
+                   "¢", "§", "¶", "†", "‡", "★", "☆", "♦", "♠", "♣", "♥", "⚡",
+                   "⚙", "⚓", "⚔", "⚖"]
+        import random as _random
+
+        _random.Random(11).shuffle(symbols)
+        chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZÇ "
+        mapping = {char: symbols[i] for i, char in enumerate(chars)}
+        cipher = encrypt_text_with_mapping(mapping, plaintext)
+
+        self.app.decrypt_screen.switch_mode("B")
+        self.app.decrypt_screen.set_cipher_text(cipher)
+        self.app.decrypt_screen.solve_automatically()
+        decrypted = self.app.decrypt_screen.decrypted_output.text
+        accuracy = sum(a == b for a, b in zip(decrypted, plaintext, strict=False)) / len(plaintext)
+        self.assertGreaterEqual(accuracy, 0.9)
+
     def test_failed_save_returns_error_instead_of_success(self):
-        self.app.repository.save = Mock(side_effect=IOError("disco cheio"))
+        self.app.repository.save = Mock(side_effect=OSError("disco cheio"))
         error = self.app.save_named_alphabet("Novo")
         self.assertIsNotNone(error)
         self.assertIn("Não foi possível", error)
@@ -206,7 +236,7 @@ class KivyIntegrationRegressions(unittest.TestCase):
         def flaky_save(*args, **kwargs):
             calls.append((args, kwargs))
             if len(calls) in (1, 3):
-                raise IOError("falha recuperável")
+                raise OSError("falha recuperável")
             return original_save(*args, **kwargs)
 
         self.app.repository.save = flaky_save
@@ -246,7 +276,7 @@ class KivyIntegrationRegressions(unittest.TestCase):
             lambda: self.app.import_json_alphabet(import_raw),
             lambda: self.app.restore_full_backup_json(restore_raw),
         )
-        self.app.repository.save = Mock(side_effect=IOError("disco cheio"))
+        self.app.repository.save = Mock(side_effect=OSError("disco cheio"))
         for operation in operations:
             with self.subTest(operation=operation):
                 error = operation()
@@ -286,7 +316,7 @@ class KivyIntegrationRegressions(unittest.TestCase):
 
     def test_failed_mapping_action_restores_fields_and_mapping(self):
         before = dict(self.app.mapping)
-        self.app.repository.save = Mock(side_effect=IOError("disco cheio"))
+        self.app.repository.save = Mock(side_effect=OSError("disco cheio"))
         self.assertFalse(self.app.clear_current_alphabet())
         self.assertEqual(self.app.mapping, before)
         self.assertEqual(self.app.editor_screen.editor_fields["A"].text, before["A"])
@@ -413,7 +443,7 @@ class KivyIntegrationRegressions(unittest.TestCase):
     def test_failed_vault_save_preserves_the_typed_name(self):
         draft = "Rascunho que deve sobreviver"
         self.app.vault_screen.name_input.text = draft
-        self.app.repository.save = Mock(side_effect=IOError("disco cheio"))
+        self.app.repository.save = Mock(side_effect=OSError("disco cheio"))
 
         with patch(
             "ui.screens.vault_screen.show_info_dialog",
@@ -523,7 +553,7 @@ class KivyIntegrationRegressions(unittest.TestCase):
         self.app._update_compact_layout(980)
 
     def test_symbol_font_is_bundled_and_used_for_user_text(self):
-        from ui.theme import SYMBOL_FONT, _FONT_PATH
+        from ui.theme import _FONT_PATH, SYMBOL_FONT
 
         self.assertTrue(_FONT_PATH.is_file())
         self.assertEqual(
@@ -606,7 +636,7 @@ class KivyIntegrationRegressions(unittest.TestCase):
         def flaky_save(*args, **kwargs):
             calls.append((args, kwargs))
             if len(calls) == 1:
-                raise IOError("falha transitória")
+                raise OSError("falha transitória")
             return original_save(*args, **kwargs)
 
         self.app.repository.save = flaky_save
@@ -681,7 +711,10 @@ class KivyIntegrationRegressions(unittest.TestCase):
         with patch("ui.screens.encrypt_screen.Clipboard.paste", return_value="Ação"):
             encrypt.btn_paste_input.dispatch("on_release")
         self.assertEqual(self.app.encrypt_source_text, "Ação")
-        expected = self.app.run_encryption("Ação", remove_accents=True)
+        # Por omissão os acentos são mantidos: nada se perde em silêncio.
+        self.assertFalse(encrypt.remove_accents)
+        self.assertIn("Remover acentos: OFF", encrypt.btn_accents_toggle.text)
+        expected = self.app.run_encryption("Ação", remove_accents=False)
         self.assertEqual(encrypt.output_field.text, expected)
 
         encrypt.btn_clear_input.dispatch("on_release")
@@ -734,6 +767,278 @@ class KivyIntegrationRegressions(unittest.TestCase):
             decrypt.paste_cipher()
         self.assertEqual(decrypt.cipher_input.text, "A B")
         self.assertIn("Não foi possível aceder", dialog.call_args.args[1])
+
+
+    # ----------------- Portabilidade: exportar e importar pela UI -----------------
+    @staticmethod
+    def _walk(widget):
+        yield widget
+        for child in getattr(widget, "children", []):
+            yield from KivyIntegrationRegressions._walk(child)
+
+    def _vault_buttons(self):
+        return {
+            button.text.strip(): button
+            for button in self._walk(self.app.vault_screen)
+            if isinstance(button, AppButton)
+        }
+
+    def _modal_labels(self, modal):
+        return [
+            label.text
+            for label in self._walk(modal)
+            if isinstance(label, Label) and label.text
+        ]
+
+    def _json_editor(self, modal):
+        return next(
+            widget for widget in self._walk(modal) if isinstance(widget, AppTextInput)
+        )
+
+    def _import_button(self, modal):
+        return next(
+            button
+            for button in self._walk(modal)
+            if isinstance(button, AppButton) and "Importar" in button.text
+        )
+
+    def _spy_modals(self):
+        """Conta os modais realmente abertos: a regressão era o modal nunca abrir."""
+        opened = []
+        original_open = ModalView.open
+
+        def spy(self, *args, **kwargs):
+            opened.append(self)
+            return original_open(self, *args, **kwargs)
+
+        patcher = patch.object(ModalView, "open", spy)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self._dismiss_leftovers, opened)
+        return opened
+
+    @staticmethod
+    def _dismiss_leftovers(opened):
+        # ModalView.dismiss() é animado: _is_open passa a False de imediato,
+        # enquanto a remoção da Window só termina no fim da animação.
+        for modal in opened:
+            if getattr(modal, "_is_open", False):
+                modal.dismiss()
+
+    @staticmethod
+    def _watch_dismiss(modal):
+        """Observar on_dismiss evita depender da animação de fecho."""
+        dismissed = []
+        modal.bind(on_dismiss=lambda *_args: dismissed.append(True))
+        return dismissed
+
+    def test_export_buttons_open_the_export_dialog(self):
+        """Exportar JSON, Exportar (cartão) e Backup Geral têm de abrir o diálogo."""
+        opened = self._spy_modals()
+        self.app.switch_screen("vault")
+        buttons = self._vault_buttons()
+        for label, expected_key in (("Exportar JSON", "mapping"), ("Backup Geral", "alphabets")):
+            with self.subTest(button=label):
+                buttons[label].dispatch("on_release")
+                self.assertTrue(opened, "nenhum diálogo foi aberto")
+                self.assertIn(expected_key, self._json_editor(opened[-1]).text)
+                opened[-1].dismiss()
+
+        card_export = next(
+            button
+            for button in self._walk(self.app.vault_screen.cards_container)
+            if isinstance(button, AppButton) and "Exportar" in button.text
+        )
+        card_export.dispatch("on_release")
+        self.assertTrue(opened, "o Exportar do cartão não abriu diálogo")
+        opened[-1].dismiss()
+
+    def test_export_copy_reports_success_to_the_user(self):
+        opened = self._spy_modals()
+        self.app.switch_screen("vault")
+        self._vault_buttons()["Exportar JSON"].dispatch("on_release")
+        modal = opened[-1]
+        dismissed = self._watch_dismiss(modal)
+        copy_button = next(
+            button
+            for button in self._walk(modal)
+            if isinstance(button, AppButton) and "Copiar" in button.text
+        )
+        with patch("ui.components.dialogs.Clipboard.copy") as clipboard:
+            copy_button.dispatch("on_release")
+        clipboard.assert_called_once()
+        self.assertIn("JSON copiado", self.app.feedback_label.text)
+        self.assertEqual(dismissed, [True], "o diálogo devia fechar após copiar")
+
+    def test_invalid_import_keeps_dialog_open_and_shows_the_reason(self):
+        """Importar um JSON inválido não pode fechar em silêncio."""
+        opened = self._spy_modals()
+        self.app.switch_screen("vault")
+        before = dict(self.app.saved_alphabets)
+        self.app.vault_screen._open_import_dialog()
+        modal = opened[-1]
+        dismissed = self._watch_dismiss(modal)
+        self._json_editor(modal).text = "[]"
+        self._import_button(modal).dispatch("on_release")
+
+        self.assertEqual(dismissed, [], "o diálogo foi fechado apesar do erro")
+        self.assertTrue(
+            any("objeto" in text for text in self._modal_labels(modal)),
+            "o motivo do erro não foi mostrado",
+        )
+        self.assertEqual(dict(self.app.saved_alphabets), before)
+        self.assertEqual(self.app.active_alphabet_name, "Cifra inicial")
+        modal.dismiss()
+
+    def test_valid_import_closes_dialog_and_activates_alphabet(self):
+        opened = self._spy_modals()
+        self.app.switch_screen("vault")
+        self.app.vault_screen._open_import_dialog()
+        modal = opened[-1]
+        dismissed = self._watch_dismiss(modal)
+        self._json_editor(modal).text = '{"name":"Chegado","mapping":{"A":"Z"}}'
+        self._import_button(modal).dispatch("on_release")
+
+        self.assertEqual(dismissed, [True], "o diálogo devia fechar após importar")
+        self.assertIn("Chegado", self.app.saved_alphabets)
+        self.assertEqual(self.app.active_alphabet_name, "Chegado")
+
+    def test_invalid_backup_restore_keeps_collection_untouched(self):
+        opened = self._spy_modals()
+        self.app.switch_screen("vault")
+        before = dict(self.app.saved_alphabets)
+        self.app.vault_screen._open_restore_backup_dialog()
+        confirm_modal = opened[-1]
+        confirm = next(
+            button
+            for button in self._walk(confirm_modal)
+            if isinstance(button, AppButton) and "Continuar" in button.text
+        )
+        confirm.dispatch("on_release")
+        confirm_modal.dismiss()
+        json_modal = opened[-1]
+        dismissed = self._watch_dismiss(json_modal)
+        self._json_editor(json_modal).text = "[]"
+        self._import_button(json_modal).dispatch("on_release")
+
+        self.assertEqual(dismissed, [], "o diálogo foi fechado apesar do erro")
+        self.assertTrue(
+            any("backup" in text.lower() for text in self._modal_labels(json_modal)),
+            "o motivo do erro não foi mostrado",
+        )
+        self.assertEqual(dict(self.app.saved_alphabets), before)
+        json_modal.dismiss()
+
+    # ----------------- Navegação e performance -----------------
+    def test_decrypt_now_does_not_rebuild_the_guess_grid(self):
+        """A cada tecla não se pode recriar a grelha de palpites inteira."""
+        decrypt = self.app.decrypt_screen
+        decrypt.switch_mode("B")
+        decrypt.cipher_input.text = " ".join(f"T{i}" for i in range(60))
+        decrypt._refresh_guesses(0)
+        # Cópia: _rebuild_guess_fields muta o próprio dicionário de campos.
+        fields = dict(decrypt.guess_inputs)
+        self.assertIn("T0", fields)
+
+        decrypt.cipher_input.text += " U"
+        decrypt.decrypt_now()
+        # O widget continua o mesmo: a reconstrução fica no debounce de 0,2 s.
+        self.assertIs(decrypt.guess_inputs["T0"], fields["T0"])
+        self.assertIsNotNone(decrypt._guess_refresh_event)
+        self.assertTrue(decrypt.decrypted_output.text)
+
+        decrypt._refresh_guesses(0)
+        self.assertIsNot(decrypt.guess_inputs["T0"], fields["T0"])
+        self.assertIn("U", decrypt.cipher_input.text)
+
+    def test_guess_fields_keep_focus_while_typing(self):
+        """Escrever um palpite não pode destruir o campo que está a receber texto."""
+        decrypt = self.app.decrypt_screen
+        decrypt.switch_mode("B")
+        decrypt.cipher_input.text = "X Y"
+        decrypt._refresh_guesses(0)
+        field = decrypt.guess_inputs["X"]
+        field.text = "A"
+        self.assertIs(decrypt.guess_inputs["X"], field)
+
+    def test_escape_returns_to_editor_before_exiting(self):
+        """Voltar/Escape deve navegar, não encerrar a app a meio de um fluxo."""
+        self.app.switch_screen("vault")
+        self.assertTrue(self.app._on_window_key_down(None, 27, 0, None, []))
+        self.assertEqual(self.app.current_tab, "editor")
+        self.assertFalse(self.app._on_window_key_down(None, 27, 0, None, []))
+
+    def test_escape_does_not_steal_the_event_from_an_open_dialog(self):
+        from ui.components.dialogs import has_open_modal, show_confirm_dialog
+
+        modal = show_confirm_dialog("Titulo", "Mensagem", on_confirm=lambda: None)
+        self.addCleanup(modal.dismiss)
+        self.assertTrue(has_open_modal())
+        self.app.switch_screen("vault")
+        self.assertFalse(self.app._on_window_key_down(None, 27, 0, None, []))
+        self.assertEqual(self.app.current_tab, "vault")
+        modal.dismiss()
+        self.assertFalse(has_open_modal())
+
+    # ----------------- Estado visual e preferências -----------------
+    def test_disabled_button_no_longer_looks_clickable(self):
+        """Um botão desativado tem de parecer desativado, não primário."""
+        decrypt = self.app.decrypt_screen
+        decrypt.switch_mode("B")
+        decrypt.cipher_input.text = " ".join(f"T{i}" for i in range(45))
+        decrypt._refresh_guesses(0)
+        pager_buttons = [
+            button
+            for button in self._walk(decrypt.guesses_container)
+            if isinstance(button, AppButton) and button.text in ("Anterior", "Seguinte")
+        ]
+        previous = next(b for b in pager_buttons if b.text == "Anterior")
+        following = next(b for b in pager_buttons if b.text == "Seguinte")
+        self.assertTrue(previous.disabled, "na primeira página não há anterior")
+        self.assertFalse(following.disabled)
+
+        fill, text, _ = previous._resolve_colors("secondary")
+        self.assertEqual(tuple(text), main.THEME["text_secondary"])
+        self.assertEqual(tuple(fill), main.THEME["bg_surface"])
+        self.assertEqual(tuple(previous._theme_fill_color.rgba), main.THEME["bg_surface"])
+
+        # Reabilitar tem de devolver a cor da variante.
+        following.disabled = True
+        self.assertEqual(
+            tuple(following._theme_fill_color.rgba), main.THEME["bg_surface"]
+        )
+        following.disabled = False
+        self.assertEqual(
+            tuple(following._theme_fill_color.rgba), main.THEME["bg_elevated"]
+        )
+
+        previous.dispatch("on_release")
+        self.assertEqual(decrypt._guess_page, 0)
+        following.dispatch("on_release")
+        self.assertEqual(decrypt._guess_page, 1)
+
+    def test_vault_shows_only_the_data_file_name(self):
+        self.app.switch_screen("vault")
+        self.assertIn(
+            self.app.storage_file_path.name, self.app.vault_screen.file_info_label.text
+        )
+        self.assertNotIn(
+            str(self.app.storage_file_path.parent),
+            self.app.vault_screen.file_info_label.text,
+        )
+
+    def test_accent_preference_defaults_off_and_persists(self):
+        encrypt = self.app.encrypt_screen
+        self.assertFalse(encrypt.remove_accents)
+        self.assertNotIn("ON", encrypt.btn_accents_toggle.text)
+
+        encrypt.btn_accents_toggle.dispatch("on_release")
+        self.assertTrue(self.app.prefs["remove_accents"])
+        self.assertTrue(self.app.flush_autosave())
+
+        reloaded = main.AlphabetRepository(self.path)
+        reloaded.load()
+        self.assertTrue(reloaded.saved_prefs.get("remove_accents"))
 
 
 if __name__ == "__main__":

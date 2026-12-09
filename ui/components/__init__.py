@@ -11,8 +11,8 @@ from .inputs import AppTextInput
 __all__ = [
     "AppButton",
     "AppTextInput",
-    "show_info_dialog",
     "show_confirm_dialog",
+    "show_info_dialog",
     "show_input_dialog",
     "show_json_dialog",
 ]

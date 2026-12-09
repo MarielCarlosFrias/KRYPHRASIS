@@ -59,9 +59,12 @@ class TestCipher(unittest.TestCase):
         self.assertIn(("Ψ", 1), freqs)
         self.assertIn(("★", 1), freqs)
 
-    def test_unmapped_characters_preserved(self):
+    def test_unmapped_characters_are_escaped_and_roundtrip(self):
+        # Caracteres sem correspondência nunca aparecem em claro: saem como
+        # escape reservado e voltam ao original na decifragem.
         encrypted = encrypt_text_with_mapping(self.mapping, "AXZ")
-        self.assertEqual(encrypted, "Δ X Z")
+        self.assertEqual(encrypted, f"Δ {WHITESPACE_ESCAPE_PREFIX}58 {WHITESPACE_ESCAPE_PREFIX}5A")
+        self.assertEqual(decrypt_text_with_mapping(encrypted, self.reverse_mapping), "AXZ")
 
     def test_unmapped_whitespace_escape(self):
         text = "A\nB"

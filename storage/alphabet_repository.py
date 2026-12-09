@@ -1,17 +1,25 @@
-"""Persistência JSON atômica, transacional e compatível do Frases Secretas."""
+"""Persistência JSON atômica, transacional e compatível do KRYPHRASIS."""
 import hashlib
+import importlib
 import json
 import os
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any
 
 from core.cipher import generate_identity_mapping
 from core.validator import contains_surrogate, inspect_mapping
 
-Alphabets = Dict[str, Dict[str, str]]
-Guesses = Dict[str, Dict[str, str]]
+Alphabets = dict[str, dict[str, str]]
+Guesses = dict[str, dict[str, str]]
+Preferences = dict[str, object]
+
+# Tipo canónico dos backups completos; o nome antigo continua a ser
+# aceite na importação para não órfãos de backups anteriores à renomeação.
+BACKUP_TYPE = "kryphrasis_full_backup"
+LEGACY_BACKUP_TYPE = "secretspeaks_full_backup"
+ACCEPTED_BACKUP_TYPES = frozenset({BACKUP_TYPE, LEGACY_BACKUP_TYPE})
 
 
 def _reject_duplicate_json_keys(pairs):
@@ -46,10 +54,11 @@ class AlphabetRepository:
     def __init__(self, file_path: Path):
         self.file_path = Path(file_path)
         self.saved_guesses: Guesses = {}
-        self.last_load_error: Optional[str] = None
-        self._read_only_reason: Optional[str] = None
+        self.saved_prefs: Preferences = {}
+        self.last_load_error: str | None = None
+        self._read_only_reason: str | None = None
         self._signature_known = False
-        self._disk_signature: Optional[str] = None
+        self._disk_signature: str | None = None
         try:
             self._disk_signature = self._current_signature()
             self._signature_known = True
@@ -66,7 +75,7 @@ class AlphabetRepository:
     def _digest(data: bytes) -> str:
         return hashlib.sha256(data).hexdigest()
 
-    def _current_signature(self) -> Optional[str]:
+    def _current_signature(self) -> str | None:
         try:
             return self._digest(self.file_path.read_bytes())
         except FileNotFoundError:
@@ -111,7 +120,7 @@ class AlphabetRepository:
         raw_guesses,
         saved: Alphabets,
         strict: bool = False,
-        issues: Optional[List[str]] = None,
+        issues: list[str] | None = None,
     ) -> Guesses:
         """Lê palpites e reporta qualquer descarte no carregamento não estrito."""
         clean: Guesses = {}
@@ -165,14 +174,15 @@ class AlphabetRepository:
                 clean[name] = values
         return clean
 
-    def load(self) -> Tuple[Alphabets, str]:
+    def load(self) -> tuple[Alphabets, str]:
         """Carrega v1/v2, preserva rascunhos e nunca rebaixa versões futuras."""
         saved: Alphabets = {}
         self.saved_guesses = {}
+        self.saved_prefs = {}
         self.last_load_error = None
         self._read_only_reason = None
         active_name = "Cifra inicial"
-        issues: List[str] = []
+        issues: list[str] = []
 
         try:
             raw = self.file_path.read_bytes()
@@ -250,9 +260,11 @@ class AlphabetRepository:
                 self.saved_guesses = self._clean_guesses(
                     payload.get("guesses"), saved, issues=issues
                 )
+                self.saved_prefs = self._clean_prefs(payload.get("prefs"))
             except (UnicodeDecodeError, ValueError, TypeError, json.JSONDecodeError) as exc:
                 saved = {}
                 self.saved_guesses = {}
+                self.saved_prefs = {}
                 if self._read_only_reason is None:
                     self._read_only_reason = (
                         "O ficheiro local não pôde ser interpretado; os dados estão "
@@ -277,14 +289,31 @@ class AlphabetRepository:
             active_name = next(iter(saved))
         return saved, active_name
 
+    @staticmethod
+    def _clean_prefs(raw_prefs) -> Preferences:
+        """Preferências locais tolerantes: o que não for simples é ignorado."""
+        clean: Preferences = {}
+        if not isinstance(raw_prefs, dict):
+            return clean
+        for key, value in raw_prefs.items():
+            if not isinstance(key, str) or not key:
+                continue
+            if not isinstance(value, (bool, int, str)):
+                continue
+            if AlphabetRepository._valid_unicode(key) and (
+                not isinstance(value, str) or AlphabetRepository._valid_unicode(value)
+            ):
+                clean[key] = value
+        return clean
+
     @contextmanager
     def _exclusive_lock(self):
         """Bloqueia check+write entre processos em Linux/Android e Windows."""
         lock_path = self.file_path.with_name(f".{self.file_path.name}.lock")
         with lock_path.open("a+b") as lock_file:
+            # Só existe no Windows e os stubs não estão disponíveis no Linux.
+            msvcrt: Any = importlib.import_module("msvcrt") if os.name == "nt" else None
             if os.name == "nt":
-                import msvcrt
-
                 lock_file.seek(0)
                 if not lock_file.read(1):
                     lock_file.write(b"\0")
@@ -321,7 +350,8 @@ class AlphabetRepository:
         self,
         saved: Alphabets,
         active_name: str,
-        guesses: Optional[Guesses] = None,
+        guesses: Guesses | None = None,
+        prefs: Preferences | None = None,
         allow_unsupported: bool = False,
     ) -> None:
         """Grava um snapshot; só restauração explícita pode substituir versão futura."""
@@ -331,12 +361,14 @@ class AlphabetRepository:
             raise ValueError("O alfabeto ativo não existe na coleção a guardar.")
         raw_guesses = {} if guesses is None else guesses
         self._validate_snapshot_for_save(saved, raw_guesses)
+        raw_prefs = {} if prefs is None else prefs
 
         payload = {
             "version": 2,
             "active": active_name,
             "alphabets": saved,
             "guesses": raw_guesses,
+            "prefs": raw_prefs,
         }
         try:
             data = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
@@ -375,7 +407,7 @@ class AlphabetRepository:
             raise
         except Exception as exc:
             if isinstance(exc, OSError):
-                raise IOError(f"Falha ao persistir dados no disco: {exc}") from exc
+                raise OSError(f"Falha ao persistir dados no disco: {exc}") from exc
             raise
         finally:
             if temp_name:
@@ -394,7 +426,7 @@ class AlphabetRepository:
         return text
 
     @staticmethod
-    def export_json(name: str, mapping: Dict[str, str]) -> str:
+    def export_json(name: str, mapping: dict[str, str]) -> str:
         """Exporta um alfabeto válido; rascunhos pertencem ao backup geral."""
         if not isinstance(name, str) or not name.strip():
             raise ValueError("Escreva um nome para exportar o alfabeto.")
@@ -415,7 +447,7 @@ class AlphabetRepository:
         return AlphabetRepository._json_text({"name": name.strip(), "mapping": clean})
 
     @staticmethod
-    def import_json(raw_json: str) -> Tuple[str, Dict[str, str]]:
+    def import_json(raw_json: str) -> tuple[str, dict[str, str]]:
         """Valida e extrai (nome, mapeamento) de uma string JSON."""
         payload = _parse_json(raw_json.strip())
         if not isinstance(payload, dict):
@@ -456,13 +488,13 @@ class AlphabetRepository:
     def export_full_backup(
         saved: Alphabets,
         active_name: str,
-        guesses: Optional[Guesses] = None,
+        guesses: Guesses | None = None,
     ) -> str:
         """Exporta a coleção inteira, incluindo rascunhos ainda inválidos."""
         if not saved or active_name not in saved:
             raise ValueError("Não há uma coleção válida para exportar.")
         text = AlphabetRepository._json_text({
-            "type": "secretspeaks_full_backup",
+            "type": BACKUP_TYPE,
             "version": 2,
             "active": active_name,
             "alphabets": saved,
@@ -474,13 +506,13 @@ class AlphabetRepository:
         return text
 
     @classmethod
-    def import_full_backup_data(cls, raw_json: str) -> Tuple[Alphabets, str, Guesses]:
+    def import_full_backup_data(cls, raw_json: str) -> tuple[Alphabets, str, Guesses]:
         """Valida a estrutura sem descartar rascunhos que a UI permite guardar."""
         payload = _parse_json(raw_json.strip())
         if not isinstance(payload, dict):
             raise ValueError("O JSON de backup deve ser um objeto.")
-        if "type" in payload and payload["type"] != "secretspeaks_full_backup":
-            raise ValueError("Este JSON não é um backup geral do Frases Secretas.")
+        if "type" in payload and payload["type"] not in ACCEPTED_BACKUP_TYPES:
+            raise ValueError("Este JSON não é um backup geral do KRYPHRASIS.")
         version = payload.get("version", 1)
         if isinstance(version, bool) or not isinstance(version, int) or version not in (1, 2):
             raise ValueError(f"Versão de backup não suportada: {version}.")
@@ -522,7 +554,7 @@ class AlphabetRepository:
         return clean_saved, active_name, clean_guesses
 
     @classmethod
-    def import_full_backup(cls, raw_json: str) -> Tuple[Alphabets, str]:
+    def import_full_backup(cls, raw_json: str) -> tuple[Alphabets, str]:
         """API antiga de dois valores, mantida para compatibilidade."""
         saved, active_name, _ = cls.import_full_backup_data(raw_json)
         return saved, active_name

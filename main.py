@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""Frases Secretas — Aplicação nativa multiplataforma feita com Python + Kivy."""
+"""KRYPHRASIS — Aplicação nativa multiplataforma feita com Python + Kivy."""
 
-from concurrent.futures import Future, ThreadPoolExecutor
+import logging
+from concurrent.futures import Future
 from pathlib import Path
-from typing import Dict, Optional
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -35,19 +34,43 @@ from storage.alphabet_repository import (
     StorageConflictError,
     UnsupportedStorageVersionError,
 )
+from storage.app_state import (
+    build_snapshot,
+    copy_collection,
+    unique_alphabet_name,
+    validate_alphabet_name,
+)
+from storage.autosave_coordinator import AUTOSAVE_DEBOUNCE, AutosaveCoordinator
 from ui.components.buttons import AppButton
-from ui.components.dialogs import show_info_dialog, show_toast
+from ui.components.dialogs import has_open_modal, show_info_dialog, show_toast
 from ui.screens.decrypt_screen import DecryptScreen
 from ui.screens.editor_screen import EditorScreen
 from ui.screens.encrypt_screen import EncryptScreen
 from ui.screens.vault_screen import VaultScreen
 from ui.theme import THEME, apply_surface, format_count, make_label, make_wrapping_label
 
+
+def _apply_minimum_window_size(width: int, height: int) -> None:
+    """Aplica o tamanho mínimo sem o aviso do SDL2.
+
+    O backend só aceita a restrição quando as duas dimensões são maiores que
+    zero; atribuí-las em separado passa sempre por um estado inválido. O logger
+    do Kivy é silenciado apenas durante essas duas atribuições.
+    """
+    kivy_logger = logging.getLogger("kivy")
+    previous_level = kivy_logger.level
+    kivy_logger.setLevel(logging.ERROR)
+    try:
+        Window.minimum_width = width
+        Window.minimum_height = height
+    finally:
+        kivy_logger.setLevel(previous_level)
+
+
 # Configuração de Janela para Desktop (Windows / Linux)
 if platform not in ("android", "ios"):
     Window.size = (980, 760)
-    Window.minimum_width = 380
-    Window.minimum_height = 560
+    _apply_minimum_window_size(380, 560)
 else:
     # Mantém o campo focado visível quando o teclado virtual abre.
     Window.softinput_mode = "below_target"
@@ -55,8 +78,49 @@ else:
 Window.clearcolor = THEME["bg_window"]
 
 
-class FrasesSecretasApp(App):
-    """Controlador central e ponto de entrada da aplicação Frases Secretas."""
+def _state_property(field: str) -> property:
+    """Propriedade-fachada: lê/escreve `field` no AutosaveCoordinator.
+
+    Mantém os nomes privados históricos (`_dirty`, `_autosave_future`…)
+    a funcionar — são usados pelos testes de integração — sem guardar
+    estado duplicado na App.
+    """
+
+    def getter(self):
+        return getattr(self._coord(), field)
+
+    def setter(self, value) -> None:
+        setattr(self._coord(), field, value)
+
+    return property(getter, setter)
+
+
+STORAGE_FILENAME = "kryphrasis.json"
+LEGACY_STORAGE_FILENAME = "alfabetos_secretos.json"
+
+
+class KryphrasisApp(App):
+    """Controlador central e ponto de entrada da aplicação KRYPHRASIS."""
+
+    _dirty = _state_property("dirty")
+    _autosave_event = _state_property("event")
+    _autosave_future = _state_property("future")
+    _autosave_write_revision = _state_property("write_revision")
+    _state_revision = _state_property("revision")
+    _autosave_retry_delay = _state_property("retry_delay")
+    _autosave_error_active = _state_property("error_active")
+    _autosave_pending = _state_property("pending")
+    _autosave_retryable_failure = _state_property("retryable_failure")
+    _manual_save_notification = _state_property("manual_notification")
+    _stopping = _state_property("stopping")
+    _write_executor = _state_property("executor")
+
+    def _coord(self) -> AutosaveCoordinator:
+        coordinator = self.__dict__.get("_autosave")
+        if coordinator is None:
+            coordinator = AutosaveCoordinator()
+            self.__dict__["_autosave"] = coordinator
+        return coordinator
 
     title = "KRYPHRASIS"
 
@@ -69,13 +133,14 @@ class FrasesSecretasApp(App):
     saved_alphabets = DictProperty({})
     guesses = DictProperty({})
     saved_guesses = DictProperty({})
+    prefs = DictProperty({})
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.repository: Optional[AlphabetRepository] = None
+        self.repository: AlphabetRepository | None = None
         self._autosave_event = None
-        self._autosave_future: Optional[Future] = None
-        self._write_executor: Optional[ThreadPoolExecutor] = None
+        self._autosave_future: Future | None = None
+        self._write_executor = None
         self._state_revision = 0
         self._dirty = False
         self._feedback_event = None
@@ -85,18 +150,51 @@ class FrasesSecretasApp(App):
         self._autosave_retryable_failure = False
         self._manual_save_notification = False
         self._stopping = False
-        self.nav_buttons: Dict[str, AppButton] = {}
+        self.nav_buttons: dict[str, AppButton] = {}
 
     @property
     def storage_file_path(self) -> Path:
-        """Caminho absoluto do ficheiro JSON local no diretório do utilizador."""
-        return Path(self.user_data_dir) / "alfabetos_secretos.json"
+        """Ficheiro JSON local; nome canónico com leitura do legado.
+
+        Se existir `kryphrasis.json` usa-o; senão, se existir o ficheiro
+        antigo `alfabetos_secretos.json`, usa-o (a migração em `build`
+        trata da renomeação na primeira abertura); caso contrário começa
+        já no nome novo.
+        """
+        base = Path(self.user_data_dir)
+        canonical = base / STORAGE_FILENAME
+        if canonical.exists():
+            return canonical
+        legacy = base / LEGACY_STORAGE_FILENAME
+        return legacy if legacy.exists() else canonical
+
+    def _resolve_storage_path(self) -> Path:
+        """Migra uma única vez o ficheiro legado para o nome canónico.
+
+        Só corre quando `storage_file_path` é o caminho predefinido da
+        pasta do utilizador; caminhos substituídos (testes) não são tocados.
+        Se a renomeação falhar, continua a usar o ficheiro legado.
+        """
+        default_legacy = Path(self.user_data_dir) / LEGACY_STORAGE_FILENAME
+        path = self.storage_file_path
+        if path != default_legacy:
+            return path
+        canonical = Path(self.user_data_dir) / STORAGE_FILENAME
+        if not canonical.exists():
+            try:
+                path.replace(canonical)
+            except OSError:
+                return path
+            else:
+                return canonical
+        return path
 
     def build(self):
         # 1. Inicializa o Repositório de Persistência
-        self.repository = AlphabetRepository(self.storage_file_path)
+        self.repository = AlphabetRepository(self._resolve_storage_path())
         self.saved_alphabets, self.active_alphabet_name = self.repository.load()
         self.saved_guesses = dict(self.repository.saved_guesses)
+        self.prefs = dict(self.repository.saved_prefs)
         self.mapping = dict(self.saved_alphabets.get(self.active_alphabet_name, {}))
         self.guesses = dict(self.saved_guesses.get(self.active_alphabet_name, {}))
 
@@ -201,6 +299,17 @@ class FrasesSecretasApp(App):
         content_frame.add_widget(self.screen_manager)
         root.add_widget(content_frame)
 
+        # 6. Dica de atalhos (só faz sentido com teclado físico)
+        self.shortcuts_label = make_label(
+            "Ctrl+1-4: separadores · Ctrl+S: guardar",
+            height=18,
+            color=THEME["text_secondary"],
+            font_size=9,
+            halign="center",
+        )
+        self.shortcuts_label.opacity = 0 if platform in ("android", "ios") else 1
+        root.add_widget(self.shortcuts_label)
+
         # Sincroniza estado inicial
         Clock.schedule_once(lambda _dt: self._initial_sync(), 0)
         Window.bind(on_key_down=self._on_window_key_down)
@@ -251,6 +360,13 @@ class FrasesSecretasApp(App):
 
     def _on_window_key_down(self, _window, key, _scancode, _codepoint, modifiers):
         """Ctrl+1…4 evita atalhos globais do SO e Ctrl+C/V/X/A dos campos."""
+        if key == 27 and not has_open_modal():
+            # Escape/voltar do Android: primeiro volta ao separador principal;
+            # só aí a aplicação pode ser encerrada pelo sistema.
+            if self.current_tab != "editor":
+                self.switch_screen("editor")
+                return True
+            return False
         screens = {49: "editor", 50: "encrypt", 51: "decrypt", 52: "vault"}
         if key in screens and "ctrl" in modifiers:
             self.switch_screen(screens[key])
@@ -288,7 +404,7 @@ class FrasesSecretasApp(App):
 
     @staticmethod
     def _copy_collection(collection):
-        return {name: dict(values) for name, values in collection.items()}
+        return copy_collection(collection)
 
     def _sync_active_collection(self) -> bool:
         if self.active_alphabet_name not in self.saved_alphabets:
@@ -298,15 +414,16 @@ class FrasesSecretasApp(App):
         return True
 
     def _snapshot_state(self):
-        return {
-            "saved_alphabets": self._copy_collection(self.saved_alphabets),
-            "saved_guesses": self._copy_collection(self.saved_guesses),
-            "active": self.active_alphabet_name,
-            "mapping": dict(self.mapping),
-            "guesses": dict(self.guesses),
-            "dirty": self._dirty,
-            "revision": self._state_revision,
-        }
+        return build_snapshot(
+            saved_alphabets=self.saved_alphabets,
+            saved_guesses=self.saved_guesses,
+            active=self.active_alphabet_name,
+            mapping=self.mapping,
+            guesses=self.guesses,
+            prefs=self.prefs,
+            dirty=self._dirty,
+            revision=self._state_revision,
+        )
 
     def _restore_state(self, snapshot):
         self._cancel_autosave()
@@ -315,15 +432,14 @@ class FrasesSecretasApp(App):
         self.active_alphabet_name = snapshot["active"]
         self.mapping = dict(snapshot["mapping"])
         self.guesses = dict(snapshot["guesses"])
+        self.prefs = dict(snapshot.get("prefs", {}))
         self._dirty = snapshot["dirty"]
         self._state_revision = snapshot["revision"]
         if self._dirty and not self._stopping:
             self.schedule_autosave(_increment=False)
 
     def _cancel_autosave(self):
-        if self._autosave_event is not None:
-            self._autosave_event.cancel()
-            self._autosave_event = None
+        self._coord().cancel_scheduled()
 
     def _finish_autosave(self, future: Future, show_errors: bool, reschedule: bool) -> bool:
         if future is not self._autosave_future:
@@ -333,7 +449,7 @@ class FrasesSecretasApp(App):
         except Exception as exc:
             self._autosave_future = None
             self._dirty = True
-            Logger.exception("Frases Secretas: falha no autosave em segundo plano")
+            Logger.exception("KRYPHRASIS: falha no autosave em segundo plano")
             permanent = isinstance(
                 exc, (StorageConflictError, UnsupportedStorageVersionError, ValueError)
             )
@@ -341,11 +457,7 @@ class FrasesSecretasApp(App):
             self._autosave_retryable_failure = retryable
             retry = reschedule and retryable
             if retry and not self._stopping:
-                self._cancel_autosave()
-                self._autosave_event = Clock.schedule_once(
-                    self._do_autosave, self._autosave_retry_delay
-                )
-                self._autosave_retry_delay = min(8.0, self._autosave_retry_delay * 2)
+                self._coord().schedule_retry(Clock.schedule_once, self._do_autosave)
             if show_errors and self.root and not self._stopping and not self._autosave_error_active:
                 if retry:
                     self.notify("Falha ao guardar; haverá uma nova tentativa automática", error=True)
@@ -398,11 +510,12 @@ class FrasesSecretasApp(App):
         """Sincroniza ao fechar; no atalho, delega sem bloquear a interface."""
         self._autosave_pending = False
         self._cancel_autosave()
-        if not self._wait_for_autosave(show_errors=show_errors, wait=wait):
-            if not wait or not self._autosave_retryable_failure:
-                return False
+        if not self._wait_for_autosave(show_errors=show_errors, wait=wait) and (
+            not wait or not self._autosave_retryable_failure
+        ):
             # Pausa/encerramento fazem uma última tentativa síncrona após uma
             # falha recuperável do worker; erros permanentes continuam bloqueados.
+            return False
         self._cancel_autosave()
         if not self._dirty:
             return True
@@ -450,6 +563,13 @@ class FrasesSecretasApp(App):
         self.update_header_status(validation)
         self.schedule_autosave()
 
+    def set_preference(self, key: str, value) -> None:
+        """Guarda uma preferência local simples e persiste-a com o autosave."""
+        if key in self.prefs and self.prefs[key] == value:
+            return
+        self.prefs = {**self.prefs, key: value}
+        self.schedule_autosave()
+
     def set_guess(self, token: str, value: str):
         """Mantém uma única fonte de verdade para os palpites manuais."""
         if value:
@@ -462,7 +582,7 @@ class FrasesSecretasApp(App):
             self.guesses.pop(token, None)
         self.schedule_autosave()
 
-    def set_guesses(self, values: Dict[str, str]) -> bool:
+    def set_guesses(self, values: dict[str, str]) -> bool:
         """Atualiza palpites em lote com uma única revisão de autosave."""
         clean = {token: value for token, value in values.items() if token and value}
         if clean == self.guesses:
@@ -478,7 +598,7 @@ class FrasesSecretasApp(App):
         self.schedule_autosave()
 
     def remove_symbol(self, char: str) -> bool:
-        """Remove um caractere personalizado com rollback se o disco falhar."""
+        """Remove um carácter personalizado com rollback se o disco falhar."""
         if char not in self.mapping:
             return True
         candidate = dict(self.mapping)
@@ -487,14 +607,9 @@ class FrasesSecretasApp(App):
 
     def schedule_autosave(self, _increment: bool = True):
         """Debounce de salvamento; cada edição invalida o snapshot anterior."""
-        if _increment:
-            self._state_revision += 1
-            self._autosave_retry_delay = 0.8
-            self._autosave_error_active = False
-        self._dirty = True
-        self._cancel_autosave()
-        if not self._stopping:
-            self._autosave_event = Clock.schedule_once(self._do_autosave, 0.8)
+        coordinator = self._coord()
+        coordinator.mark_dirty(_increment)
+        coordinator.schedule(Clock.schedule_once, self._do_autosave, AUTOSAVE_DEBOUNCE)
 
     def _do_autosave(self, _dt):
         self._autosave_event = None
@@ -506,15 +621,11 @@ class FrasesSecretasApp(App):
         saved = self._copy_collection(self.saved_alphabets)
         guesses = self._copy_collection(self.saved_guesses)
         active = self.active_alphabet_name
-        self._autosave_write_revision = self._state_revision
-        if self._write_executor is None:
-            self._write_executor = ThreadPoolExecutor(
-                max_workers=1, thread_name_prefix="frases-autosave"
-            )
-        self._autosave_future = self._write_executor.submit(
-            self.repository.save, saved, active, guesses
+        self._coord().submit(
+            self.repository.save,
+            (saved, active, guesses, dict(self.prefs)),
+            self._autosave_done,
         )
-        self._autosave_future.add_done_callback(self._autosave_done)
 
     def _persist_to_disk(self, show_errors: bool = True, allow_unsupported: bool = False) -> bool:
         """Devolve sucesso real para impedir mensagens de falso sucesso."""
@@ -525,17 +636,16 @@ class FrasesSecretasApp(App):
                 self._copy_collection(self.saved_alphabets),
                 self.active_alphabet_name,
                 self._copy_collection(self.saved_guesses),
+                dict(self.prefs),
                 allow_unsupported=allow_unsupported,
             )
         except Exception as exc:
-            Logger.exception("Frases Secretas: falha ao gravar dados locais")
+            Logger.exception("KRYPHRASIS: falha ao gravar dados locais")
             if show_errors and self.root:
                 show_info_dialog("Erro de Persistência", f"Não foi possível salvar os dados:\n{exc}")
             return False
         self._dirty = False
-        self._autosave_retry_delay = 0.8
-        self._autosave_error_active = False
-        self._autosave_retryable_failure = False
+        self._coord().reset_retry()
         self._manual_save_notification = False
         return True
 
@@ -548,7 +658,7 @@ class FrasesSecretasApp(App):
         self._sync_active_collection()
         return snapshot
 
-    def _commit_mapping(self, candidate: Dict[str, str]) -> bool:
+    def _commit_mapping(self, candidate: dict[str, str]) -> bool:
         snapshot = self._begin_mutation()
         if snapshot is None:
             self.notify("Não foi possível guardar a gravação anterior", error=True)
@@ -618,7 +728,7 @@ class FrasesSecretasApp(App):
         return self._commit_mapping({})
 
     # ----------------- Ações de Cifragem e Decifragem -----------------
-    def get_mapping_error(self) -> Optional[str]:
+    def get_mapping_error(self) -> str | None:
         validation = inspect_mapping(self.mapping)
         if validation.is_valid:
             return None
@@ -637,7 +747,7 @@ class FrasesSecretasApp(App):
         reverse = {str(v).strip(): str(k) for k, v in self.mapping.items() if str(v).strip()}
         return decrypt_text_with_mapping(text, reverse)
 
-    def run_decryption_mode_b(self, text: str, guesses: Dict[str, str]) -> str:
+    def run_decryption_mode_b(self, text: str, guesses: dict[str, str]) -> str:
         reverse = {t: val for t, val in guesses.items() if val}
         return decrypt_text_with_mapping(text, reverse)
 
@@ -656,19 +766,15 @@ class FrasesSecretasApp(App):
         self.decrypt_screen.refresh_from_controller()
 
     @staticmethod
-    def _validate_alphabet_name(name: str) -> Optional[str]:
-        if not name:
-            return "Escreva um nome para o alfabeto."
-        if len(name) > 80:
-            return "O nome do alfabeto deve ter no máximo 80 caracteres."
-        return None
+    def _validate_alphabet_name(name: str) -> str | None:
+        return validate_alphabet_name(name)
 
     def _rollback_mutation(self, snapshot, message: str) -> str:
         self._restore_state(snapshot)
         self._refresh_after_alphabet_change(mapping_changed=True)
         return message
 
-    def save_named_alphabet(self, name: str) -> Optional[str]:
+    def save_named_alphabet(self, name: str) -> str | None:
         name = name.strip()
         name_error = self._validate_alphabet_name(name)
         if name_error:
@@ -692,7 +798,7 @@ class FrasesSecretasApp(App):
         self._refresh_after_alphabet_change(mapping_changed=False)
         return None
 
-    def load_alphabet(self, name: str) -> Optional[str]:
+    def load_alphabet(self, name: str) -> str | None:
         if name not in self.saved_alphabets:
             return "O alfabeto escolhido já não existe."
         if name == self.active_alphabet_name:
@@ -712,7 +818,7 @@ class FrasesSecretasApp(App):
         self._refresh_after_alphabet_change(mapping_changed=True)
         return None
 
-    def rename_alphabet(self, old_name: str, new_name: str) -> Optional[str]:
+    def rename_alphabet(self, old_name: str, new_name: str) -> str | None:
         if old_name not in self.saved_alphabets:
             return "O alfabeto que tentou renomear já não existe."
         new_name = new_name.strip()
@@ -739,7 +845,7 @@ class FrasesSecretasApp(App):
         self._refresh_after_alphabet_change(mapping_changed=False)
         return None
 
-    def delete_alphabet(self, name: str) -> Optional[str]:
+    def delete_alphabet(self, name: str) -> str | None:
         if name not in self.saved_alphabets:
             return "O alfabeto que tentou apagar já não existe."
         if len(self.saved_alphabets) <= 1:
@@ -778,15 +884,9 @@ class FrasesSecretasApp(App):
         return AlphabetRepository.export_full_backup(saved, self.active_alphabet_name, guesses)
 
     def _unique_alphabet_name(self, base_name: str) -> str:
-        suffix = 1
-        while True:
-            suffix_text = "" if suffix == 1 else f" ({suffix})"
-            name = f"{base_name[:80 - len(suffix_text)]}{suffix_text}"
-            if name not in self.saved_alphabets:
-                return name
-            suffix += 1
+        return unique_alphabet_name(base_name, self.saved_alphabets)
 
-    def import_json_alphabet(self, raw_json: str) -> Optional[str]:
+    def import_json_alphabet(self, raw_json: str) -> str | None:
         try:
             name, mapping = AlphabetRepository.import_json(raw_json)
         except Exception as exc:
@@ -809,7 +909,7 @@ class FrasesSecretasApp(App):
         self._refresh_after_alphabet_change(mapping_changed=True)
         return None
 
-    def restore_full_backup_json(self, raw_json: str) -> Optional[str]:
+    def restore_full_backup_json(self, raw_json: str) -> str | None:
         try:
             saved, active, guesses = AlphabetRepository.import_full_backup_data(raw_json)
         except Exception as exc:
@@ -856,14 +956,22 @@ class FrasesSecretasApp(App):
             if cancel_pending:
                 cancel_pending()
         self.flush_autosave(show_errors=False)
-        if self._write_executor is not None:
-            self._write_executor.shutdown(wait=True)
-            self._write_executor = None
-        for screen in (self.editor_screen, self.decrypt_screen, self.vault_screen):
+        self._coord().shutdown()
+        for screen in (
+            self.encrypt_screen,
+            self.editor_screen,
+            self.decrypt_screen,
+            self.vault_screen,
+        ):
             Window.unbind(width=screen._on_window_width)
         Window.unbind(on_key_down=self._on_window_key_down)
         Window.unbind(width=self._on_window_width)
 
 
+# Nome histórico, mantido como alias para compatibilidade (testes e
+# código externo que importava a classe com o nome antigo).
+FrasesSecretasApp = KryphrasisApp
+
+
 if __name__ == "__main__":
-    FrasesSecretasApp().run()
+    KryphrasisApp().run()

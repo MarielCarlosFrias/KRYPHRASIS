@@ -1,5 +1,4 @@
 """Tela de Edição e Configuração do Alfabeto Secreto."""
-from typing import Dict
 
 from kivy.core.window import Window
 from kivy.metrics import dp
@@ -24,8 +23,8 @@ class EditorScreen(Screen):
     def __init__(self, app_controller, **kwargs):
         super().__init__(**kwargs)
         self.app = app_controller
-        self.editor_fields: Dict[str, AppTextInput] = {}
-        self.row_widgets: Dict[str, BoxLayout] = {}
+        self.editor_fields: dict[str, AppTextInput] = {}
+        self.row_widgets: dict[str, BoxLayout] = {}
         self._ordered_chars = []
         self.search_query: str = ""
         self._build_ui()
@@ -203,7 +202,7 @@ class EditorScreen(Screen):
             # Não usar upper(): expansões Unicode como ß→SS mudam o símbolo pedido.
             char_clean = custom_char.strip()
             if not char_clean:
-                return "Escreva ao menos um caractere para adicionar ao alfabeto."
+                return "Escreva ao menos um carácter para adicionar ao alfabeto."
             if len(char_clean) > 24:
                 return "O símbolo ou sequência deve ter no máximo 24 caracteres."
 
@@ -213,7 +212,7 @@ class EditorScreen(Screen):
                 None,
             )
             if existing_char is not None:
-                return f"O caractere '{char_clean}' já existe como '{existing_char}'."
+                return f"O carácter '{char_clean}' já existe como '{existing_char}'."
             source_validation = inspect_mapping({char_clean: "S"})
             if not source_validation.is_valid:
                 return source_validation.summary

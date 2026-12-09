@@ -1,5 +1,6 @@
-"""Diálogos, modais sem borda dupla e notificações Toast para o Frases Secretas."""
-from typing import Callable, Optional
+"""Diálogos, modais sem borda dupla e notificações Toast para o KRYPHRASIS."""
+from collections.abc import Callable
+
 from kivy.clock import Clock
 from kivy.core.clipboard import Clipboard
 from kivy.core.window import Window
@@ -13,13 +14,13 @@ from kivy.uix.widget import Widget
 
 from ui.components.buttons import AppButton
 from ui.components.inputs import AppTextInput
-from ui.theme import THEME, apply_surface, make_label
+from ui.theme import THEME, apply_surface, make_label, make_wrapping_label
 
 
 class AppPopup(Popup):
     """Popup estilizado sem moldura dupla e com ajuste responsivo ao ecrã."""
 
-    def __init__(self, on_escape: Optional[Callable[[], None]] = None, **kwargs):
+    def __init__(self, on_escape: Callable[[], None] | None = None, **kwargs):
         self._on_escape = on_escape
         self._desired_height = kwargs.get("height", dp(240))
         kwargs.setdefault("title_color", THEME["text_primary"])
@@ -29,6 +30,7 @@ class AppPopup(Popup):
         kwargs.setdefault("background_color", (0, 0, 0, 0))
         kwargs.setdefault("overlay_color", (0, 0, 0, 0.72))
         super().__init__(**kwargs)
+        _register_modal(self)
         self.bind(on_open=self._bind_window_events, on_dismiss=self._unbind_window_events)
 
     def _bind_window_events(self, *_args):
@@ -52,8 +54,44 @@ class AppPopup(Popup):
             return True
         return False
 
-_active_toast: Optional[BoxLayout] = None
+_active_toast: BoxLayout | None = None
 _active_toast_event = None
+
+# Modais atualmente abertos. A navegação com Escape/voltar do Android consulta
+# este registo para não roubar o evento a um diálogo que ainda está no ecrã.
+_open_modals: list["ModalView"] = []
+
+
+def _register_modal(modal: ModalView) -> None:
+    # on_pre_open é disparado de imediato (on_open só chega no fim da animação).
+    modal.bind(on_pre_open=_on_modal_opened, on_dismiss=_on_modal_dismiss)
+
+
+def _on_modal_opened(modal: ModalView) -> None:
+    if modal not in _open_modals:
+        _open_modals.append(modal)
+
+
+def _on_modal_dismiss(modal: ModalView) -> None:
+    if modal in _open_modals:
+        _open_modals.remove(modal)
+
+
+def has_open_modal() -> bool:
+    """True enquanto existir um diálogo visível."""
+    _open_modals[:] = [modal for modal in _open_modals if getattr(modal, "_is_open", False)]
+    return bool(_open_modals)
+
+
+_TOAST_MIN_WIDTH = dp(240)
+_TOAST_MAX_WIDTH = dp(420)
+_TOAST_MARGIN = dp(16)
+_TOAST_PADDING = [dp(14), dp(8)]
+
+
+def _toast_width() -> float:
+    """Largura útil sem depender de uma medição única feita na criação."""
+    return min(_TOAST_MAX_WIDTH, max(_TOAST_MIN_WIDTH, Window.width - dp(32)))
 
 
 def show_toast(message: str, kind: str = "success", duration: float = 2.2) -> None:
@@ -64,6 +102,7 @@ def show_toast(message: str, kind: str = "success", duration: float = 2.2) -> No
         _active_toast_event.cancel()
         _active_toast_event = None
     if _active_toast is not None and _active_toast.parent is not None:
+        Window.unbind(size=_active_toast._toast_sync)
         _active_toast.parent.remove_widget(_active_toast)
         _active_toast = None
 
@@ -77,20 +116,31 @@ def show_toast(message: str, kind: str = "success", duration: float = 2.2) -> No
         outline = THEME["emerald"]
         text_col = THEME["emerald"]
 
-    toast_w = min(dp(420), max(dp(240), Window.width - dp(32)))
     toast = BoxLayout(
         size_hint=(None, None),
-        size=(toast_w, dp(42)),
-        padding=[dp(14), dp(8)],
-        pos=(max(dp(16), Window.width - toast_w - dp(16)), dp(18)),
+        size=(_toast_width(), dp(42)),
+        padding=_TOAST_PADDING,
+        pos=(_TOAST_MARGIN, dp(18)),
     )
     apply_surface(toast, THEME["bg_elevated"], radius=10, outline_color=outline, outline_width=1.2)
-    lbl = make_label(message, height=26, color=text_col, font_size=12, bold=True, halign="center")
+    # Etiqueta com quebra de linha: mensagens longas (resumos de validação,
+    # por exemplo) deixam de ser cortadas por uma altura fixa.
+    lbl = make_wrapping_label(message, color=text_col, font_size=12, halign="center")
+    lbl.bind(height=lambda _inst, value: setattr(toast, "height", max(dp(42), value + dp(16))))
     toast.add_widget(lbl)
+
+    def _sync(*_args):
+        width = _toast_width()
+        toast.size = (width, toast.height)
+        toast.pos = (max(_TOAST_MARGIN, Window.width - width - _TOAST_MARGIN), dp(18))
+
+    toast._toast_sync = _sync
+    Window.bind(size=_sync)
 
     try:
         Window.add_widget(toast)
     except Exception:
+        Window.unbind(size=_sync)
         return
 
     _active_toast = toast
@@ -102,20 +152,43 @@ def show_toast(message: str, kind: str = "success", duration: float = 2.2) -> No
         if _active_toast is toast:
             _active_toast = None
         _active_toast_event = None
+        Window.unbind(size=_sync)
 
     _active_toast_event = Clock.schedule_once(_dismiss, duration)
+
+
+def _clamped_modal_height(desired: float) -> float:
+    """Nunca maior que a área útil, para não cortar modais em ecrãs estreitos."""
+    if Window.height <= 0:
+        return desired
+    return min(desired, max(dp(140), Window.height - dp(24)))
+
+
+def _watch_modal_height(modal: ModalView, desired: float) -> None:
+    """Mantém o modal dentro do ecrã mesmo depois de uma rotação/redimensionamento."""
+
+    def _sync(*_args):
+        modal.height = _clamped_modal_height(desired)
+        if modal.parent is not None:
+            modal.center_y = Window.height / 2
+
+    Window.bind(size=_sync)
+    modal.bind(on_dismiss=lambda *_args: Window.unbind(size=_sync))
+    _sync()
 
 
 def _create_modal(title: str, width_ratio: float = 0.85, height: float = 220):
     """Cria ModalView limpa com card arredondado e cabeçalho interno sem borda dupla."""
     modal = ModalView(
         size_hint=(width_ratio, None),
-        height=dp(height),
+        height=_clamped_modal_height(dp(height)),
         background="",
         background_color=(0, 0, 0, 0),
         overlay_color=(0, 0, 0, 0.72),
         auto_dismiss=True,
     )
+    _register_modal(modal)
+    _watch_modal_height(modal, dp(height))
     card = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(12))
     apply_surface(card, THEME["bg_surface"], radius=12, outline_color=THEME["border"], outline_width=1.1)
 
@@ -131,7 +204,7 @@ def _create_modal(title: str, width_ratio: float = 0.85, height: float = 220):
     return modal, card
 
 
-def show_info_dialog(title: str, message: str, on_close: Optional[Callable[[], None]] = None) -> AppPopup:
+def show_info_dialog(title: str, message: str, on_close: Callable[[], None] | None = None) -> AppPopup:
     """Exibe um diálogo informativo moderno com botão de confirmação."""
     box = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(12))
     apply_surface(box, THEME["bg_surface"], radius=12, outline_color=THEME["border"])
@@ -203,7 +276,7 @@ def show_input_dialog(
     title: str,
     prompt: str,
     default_text: str,
-    on_confirm: Callable[[str], Optional[str]],
+    on_confirm: Callable[[str], str | None],
     confirm_text: str = "Salvar",
     hint: str = "Escreva aqui...",
 ) -> ModalView:
@@ -249,7 +322,8 @@ def show_json_dialog(
     title: str,
     initial_text: str = "",
     mode: str = "export",
-    on_import: Optional[Callable[[str], None]] = None,
+    on_import: Callable[[str], str | None] | None = None,
+    on_copied: Callable[[], None] | None = None,
 ) -> ModalView:
     """Exibe o diálogo modal para importação ou exportação de JSON com suporte à área de transferência."""
     modal, card = _create_modal(title, width_ratio=0.90, height=430)
@@ -263,6 +337,11 @@ def show_json_dialog(
     )
     card.add_widget(editor)
 
+    # Erros de importação têm de ser vistos: fechar em silêncio faria o
+    # utilizador acreditar que um backup inválido foi restaurado.
+    error_label = make_wrapping_label("", color=THEME["crimson"], font_size=11)
+    card.add_widget(error_label)
+
     actions = GridLayout(cols=2, size_hint_y=None, height=dp(44), spacing=dp(8))
 
     if mode == "export":
@@ -272,6 +351,8 @@ def show_json_dialog(
             try:
                 Clipboard.copy(editor.text)
                 show_toast("JSON copiado para a área de transferência!")
+                if on_copied:
+                    on_copied()
             except Exception as e:
                 show_info_dialog("Erro", f"Não foi possível acessar a área de transferência: {e}")
             modal.dismiss()
@@ -282,8 +363,14 @@ def show_json_dialog(
         import_btn = AppButton(text="Importar e Ativar", variant="primary", height=44, font_size=12)
 
         def _import(*_):
-            if on_import:
-                on_import(editor.text)
+            if on_import is None:
+                modal.dismiss()
+                return
+            error = on_import(editor.text)
+            if error:
+                error_label.text = str(error)
+                editor.set_error_state(True)
+                return
             modal.dismiss()
 
         import_btn.bind(on_release=_import)

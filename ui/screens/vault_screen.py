@@ -6,6 +6,7 @@ from kivy.uix.gridlayout import GridLayout
 from kivy.uix.screenmanager import Screen
 from kivy.uix.scrollview import ScrollView
 
+from core.constants import SECURITY_NOTICE
 from ui.components.buttons import AppButton
 from ui.components.dialogs import (
     show_confirm_dialog,
@@ -94,6 +95,13 @@ class VaultScreen(Screen):
         self.portability_grid.add_widget(btn_restore_backup)
         body.add_widget(self.portability_grid)
 
+        btn_security = AppButton(
+            text="Modelo de segurança — limitações desta cifra",
+            icon_name="vault", variant="ghost", height=40, font_size=11,
+        )
+        btn_security.bind(on_release=lambda *_: self._show_security_notice())
+        body.add_widget(btn_security)
+
         # 3. Lista de Alfabetos Guardados
         self.alphabets_header = make_label(
             "ALFABETOS GUARDADOS (0)", height=28, color=THEME["text_primary"], font_size=13, bold=True
@@ -110,7 +118,7 @@ class VaultScreen(Screen):
 
         # 4. Informação do Arquivo de Dados
         self.file_info_label = make_wrapping_label(
-            f"Ficheiro de persistência local: {self.app.storage_file_path}",
+            f"Ficheiro de persistência local: {self.app.storage_file_path.name}",
             color=THEME["text_secondary"],
             font_size=10,
         )
@@ -282,6 +290,10 @@ class VaultScreen(Screen):
             confirm_text="Sim, apagar",
             is_danger=True,
         )
+
+    def _show_security_notice(self):
+        """Mostra o modelo de segurança real: isto é um enigma, não cofre."""
+        show_info_dialog("Modelo de Segurança", SECURITY_NOTICE)
 
     def _show_export_dialog(self, title: str, payload: str):
         show_json_dialog(

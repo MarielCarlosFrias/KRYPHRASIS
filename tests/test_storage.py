@@ -66,5 +66,49 @@ class TestAlphabetRepository(unittest.TestCase):
             AlphabetRepository.import_json(invalid_json)
 
 
+
+
+
+    # ----------------- Preferências locais -----------------
+    def test_preferences_roundtrip(self):
+        self.repo.save({"A": {"A": "X"}}, "A", {}, {"remove_accents": True})
+        _saved, active = self.repo.load()
+        self.assertEqual(active, "A")
+        self.assertEqual(self.repo.saved_prefs, {"remove_accents": True})
+
+    def test_invalid_preferences_are_ignored_without_protecting_the_file(self):
+        for prefs in (None, [], "texto", {"": 1, "ruim": [], "ok": True, "n": 3}):
+            with self.subTest(prefs=prefs):
+                self.file_path.write_text(
+                    json.dumps({
+                        "version": 2,
+                        "active": "A",
+                        "alphabets": {"A": {"A": "X"}},
+                        "prefs": prefs,
+                    }),
+                    encoding="utf-8",
+                )
+                self.repo.load()
+                self.assertEqual(self.repo.saved_prefs, {} if not isinstance(prefs, dict) else {"ok": True, "n": 3})
+                # Preferências inválidas nunca bloqueiam a gravação.
+                self.repo.save({"A": {"A": "X"}}, "A")
+                self.assertIsNone(self.repo.last_load_error or None)
+        self.repo.load()
+        self.assertEqual(self.repo.saved_prefs, {})
+
+    def test_preferences_survive_a_normal_save_cycle(self):
+        self.repo.save({"A": {"A": "X"}}, "A", {}, {"remove_accents": False})
+        self.repo.load()
+        self.assertEqual(self.repo.saved_prefs, {"remove_accents": False})
+        # Uma gravação normal posterior tem de preservar as preferências.
+        self.repo.save({"A": {"A": "Y"}}, "A", {}, {"remove_accents": True})
+        self.repo.load()
+        self.assertEqual(self.repo.saved_prefs, {"remove_accents": True})
+        self.assertEqual(self.repo.saved_guesses, {})
+        saved, active = self.repo.load()
+        self.assertEqual(saved["A"]["A"], "Y")
+        self.assertEqual(active, "A")
+
+
 if __name__ == "__main__":
     unittest.main()

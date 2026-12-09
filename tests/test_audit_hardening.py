@@ -11,7 +11,7 @@ from core.cipher import (
     encrypt_text_with_mapping,
     strip_accents,
 )
-from core.constants import CASE_ESCAPE_MARKER
+from core.constants import CASE_ESCAPE_MARKER, WHITESPACE_ESCAPE_PREFIX
 from core.validator import inspect_mapping
 from storage.alphabet_repository import AlphabetRepository, UnsupportedStorageVersionError
 
@@ -137,7 +137,9 @@ class UnicodeAndTokenContractTests(unittest.TestCase):
 
     def test_base_letter_still_matches_before_combining_mark(self):
         encrypted = self.assertRoundTrip({"A": "X"}, "A\u0301")
-        self.assertEqual(encrypted, "X \u0301")
+        # A marca combinante não tem correspondência e sai como escape reservado,
+        # portanto também não aparece em claro no texto cifrado.
+        self.assertEqual(encrypted, f"X {WHITESPACE_ESCAPE_PREFIX}301")
 
     def test_strip_accents_preserves_hangul_and_other_unaccented_text(self):
         for text in ("한", "한글 한", "한", "Æ Ø Ł 😀"):

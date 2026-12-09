@@ -1,5 +1,6 @@
 """Gera conjunto de ícones PNG vetoriais rasterizados com anti-aliasing via Pillow."""
 from pathlib import Path
+
 from PIL import Image, ImageDraw
 
 ICONS_DIR = Path("assets/icons")
@@ -18,12 +19,11 @@ def new_canvas():
 def save_icon(img: Image.Image, name: str):
     res = img.resize(OUT_SIZE, Image.Resampling.LANCZOS)
     res.save(ICONS_DIR / f"{name}.png", "PNG")
-    # Versão escura para botões com fundo esmeralda/verde
-    dark_img = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
-    # Troca pixels brancos por escuros
-    r, g, b, a = res.split()
+    # Versão escura para botões com fundo esmeralda/verde: só o canal alfa do
+    # ícone original é reutilizado, sobre um fundo escuro sólido.
+    alpha = res.split()[-1]
     dark_rgb = Image.new("RGB", OUT_SIZE, (10, 20, 15))
-    dark = Image.merge("RGBA", (*dark_rgb.split(), a))
+    dark = Image.merge("RGBA", (*dark_rgb.split(), alpha))
     dark.save(ICONS_DIR / f"{name}_dark.png", "PNG")
 
 

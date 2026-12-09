@@ -121,5 +121,30 @@ class AdvancedCipherTests(unittest.TestCase):
         self.assertEqual(generate_random_mapping([]), {})
 
 
+
+    def test_every_unmapped_character_is_escaped_not_shown(self):
+        """Nada do texto original pode aparecer em claro dentro da cifra."""
+        mapping = generate_identity_mapping()
+        reverse = {value: key for key, value in mapping.items()}
+        for text in ("ação 100%", "Olá 😀", "你好", "custo: 5€"):
+            with self.subTest(text=text):
+                encrypted = encrypt_text_with_mapping(mapping, text)
+                # Os caracteres sem mapeamento desaparecem do texto cifrado.
+                for char in text:
+                    if char.isascii() and (char.isalnum() or char == " "):
+                        continue
+                    self.assertNotIn(char, encrypted)
+                self.assertEqual(decrypt_text_with_mapping(encrypted, reverse), text)
+
+    def test_unmapped_characters_do_not_break_frequency_analysis(self):
+        mapping = generate_identity_mapping()
+        encrypted = encrypt_text_with_mapping(mapping, "AÇÃO AÇÃO")
+        frequencies = count_token_frequencies(encrypted)
+        # Os escapes de caracteres únicos contam como tokens próprios e estáveis.
+        self.assertTrue(frequencies)
+        for _token, count in frequencies:
+            self.assertGreaterEqual(count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

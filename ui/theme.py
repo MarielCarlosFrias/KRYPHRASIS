@@ -1,6 +1,6 @@
 """Sistema de design, paleta de cores e utilitários visuais modernos."""
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Optional, Sequence
 
 from kivy.core.text import LabelBase
 from kivy.graphics import Color, Line, RoundedRectangle
@@ -36,7 +36,7 @@ THEME = {
 
 # Roboto não contém vários símbolos criptográficos nem os marcadores U+241E/U+241F.
 # A fonte Symbola é redistribuída com a respetiva licença em assets/fonts.
-SYMBOL_FONT = "FrasesSecretasSymbols"
+SYMBOL_FONT = "KryphrasisSymbols"
 _FONT_PATH = Path(__file__).resolve().parents[1] / "assets" / "fonts" / "Symbola_hint.ttf"
 if not _FONT_PATH.is_file():
     raise FileNotFoundError(f"Fonte de símbolos em falta: {_FONT_PATH}")
@@ -53,7 +53,7 @@ def apply_surface(
     widget: Widget,
     fill_color: Sequence[float],
     radius: float = 10,
-    outline_color: Optional[Sequence[float]] = None,
+    outline_color: Sequence[float] | None = None,
     outline_width: float = 1.0,
 ) -> Widget:
     """Aplica superfície arredondada e contorno responsivo a um widget Kivy."""
@@ -89,8 +89,8 @@ def format_count(count: int, singular: str, plural: str) -> str:
 
 def make_label(
     text: str,
-    height: Optional[float] = 26,
-    color: Optional[Sequence[float]] = None,
+    height: float | None = 26,
+    color: Sequence[float] | None = None,
     font_size: float = 13,
     bold: bool = False,
     halign: str = "left",
@@ -113,7 +113,7 @@ def make_label(
 
 def make_wrapping_label(
     text: str,
-    color: Optional[Sequence[float]] = None,
+    color: Sequence[float] | None = None,
     font_size: float = 12,
     halign: str = "left",
 ) -> Label:

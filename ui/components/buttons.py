@@ -1,4 +1,4 @@
-"""Botões padronizados para o Frases Secretas — ícones desenhados via canvas (sem add_widget).
+"""Botões padronizados para o KRYPHRASIS — ícones desenhados via canvas (sem add_widget).
 
 A abordagem anterior adicionava filhos (AnchorLayout → Image) ao Button via
 add_widget().  Isso fazia com que os filhos participassem do dispatch de
@@ -9,7 +9,6 @@ botão, e o texto é exibido pelo mecanismo nativo do Label (super‑classe de
 Button).  Nenhum filho é adicionado → nenhum conflito de touch.
 """
 from pathlib import Path
-from typing import Optional
 
 from kivy.clock import Clock
 from kivy.core.image import Image as CoreImage
@@ -32,7 +31,7 @@ class AppButton(FocusBehavior, Button):
     def __init__(
         self,
         text: str = "",
-        icon_name: Optional[str] = None,
+        icon_name: str | None = None,
         variant: str = "secondary",
         height: float = 44,
         font_size: float = 13,
@@ -44,10 +43,8 @@ class AppButton(FocusBehavior, Button):
         self.icon_name = icon_name
         self._icon_visible = True
         self._icon_texture = None
-        self._icon_color: Optional[Color] = None
-        self._icon_rect: Optional[Rectangle] = None
-
-        fill_color, text_color, outline_color = self._resolve_colors(variant)
+        self._icon_color: Color | None = None
+        self._icon_rect: Rectangle | None = None
 
         kwargs.setdefault("size_hint_y", None)
         kwargs.setdefault("height", dp(height))
@@ -60,6 +57,9 @@ class AppButton(FocusBehavior, Button):
         kwargs.setdefault("valign", "middle")
 
         super().__init__(**kwargs)
+
+        # Só depois de super().__init__() as propriedades do Kivy estão disponíveis.
+        fill_color, text_color, outline_color = self._resolve_colors(variant)
 
         # Texto — usa a propriedade nativa do Label/Button
         # Adiciona espaço à esquerda para o ícone ocupar
@@ -81,6 +81,7 @@ class AppButton(FocusBehavior, Button):
             state=self._on_state_change,
             size=self._update_text_size,
             focus=self._on_focus_change,
+            disabled=self._on_disabled_change,
         )
         self._update_text_size()
 
@@ -178,8 +179,20 @@ class AppButton(FocusBehavior, Button):
     # -----------------------------------------------------------------
     #  Cores e variantes
     # -----------------------------------------------------------------
+    _DISABLED_COLORS = (
+        THEME["bg_surface"],
+        THEME["text_secondary"],
+        THEME["border"],
+    )
+
+    def _resolve_colors(self, variant: str):
+        """Cores efetivas; um botão desativado nunca parece clicável."""
+        if self.disabled:
+            return self._DISABLED_COLORS
+        return self._colors_for_variant(variant)
+
     @staticmethod
-    def _resolve_colors(variant: str):
+    def _colors_for_variant(variant: str):
         if variant == "primary":
             return THEME["emerald"], THEME["text_dark"], None
         if variant == "tab_active":
@@ -199,8 +212,22 @@ class AppButton(FocusBehavior, Button):
         # secondary (default)
         return THEME["bg_elevated"], THEME["text_primary"], THEME["border"]
 
+    def _on_disabled_change(self, _instance, disabled):
+        """Atualiza o aspeto sem depender de state/focus para o feedback visual."""
+        fill_color, text_color, outline_color = self._resolve_colors(self.variant)
+        if hasattr(self, "_theme_fill_color"):
+            self._theme_fill_color.rgba = fill_color
+        self.color = text_color
+        if hasattr(self, "_theme_outline_color"):
+            self._theme_outline_color.rgba = outline_color or (0, 0, 0, 0)
+        if self._icon_color is not None:
+            self._icon_color.rgba = text_color
+
     def _on_state_change(self, _instance, state):
         if not hasattr(self, "_theme_fill_color"):
+            return
+        if self.disabled:
+            self._theme_fill_color.rgba = self._DISABLED_COLORS[0]
             return
         if state == "down":
             if self.variant == "primary":
@@ -216,7 +243,7 @@ class AppButton(FocusBehavior, Button):
             self._theme_fill_color.rgba = fill_color
 
     def _on_focus_change(self, _instance, focused):
-        if not hasattr(self, "_theme_outline_color"):
+        if not hasattr(self, "_theme_outline_color") or self.disabled:
             return
         if focused:
             self._theme_outline_color.rgba = THEME["text_primary"]

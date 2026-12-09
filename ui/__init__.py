@@ -1,1 +1,1 @@
-"""Módulo de Interface e Apresentação do Frases Secretas."""
+"""Módulo de Interface e Apresentação do KRYPHRASIS."""
