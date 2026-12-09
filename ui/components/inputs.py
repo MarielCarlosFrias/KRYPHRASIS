@@ -4,6 +4,7 @@ from kivy.metrics import dp
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 
+from core.i18n import tr
 from ui.theme import SYMBOL_FONT, THEME, apply_surface
 
 
@@ -38,7 +39,7 @@ class AppTextInput(TextInput):
 
         super().__init__(
             text=text,
-            hint_text=hint,
+            hint_text=tr(hint),
             multiline=multiline,
             readonly=readonly,
             **kwargs

@@ -25,6 +25,8 @@
   - **Mode B (Frequency Analysis & Guesses)**: Counts and sorts unique cipher tokens by frequency, with paginated guess inputs, frequency-based suggestions, and an **automatic solver** (trigram hill-climbing over a built-in Portuguese corpus) that respects manual guesses as locked.
 - **Keyboard & Back Navigation**: `Ctrl+1`–`Ctrl+4` switch tabs, `Ctrl+S` saves immediately, and on Android the **Back** button first returns to the Alphabet tab instead of closing the mid-flow (dialogs keep full priority).
 
+- **Language (PT/EN)**: in-app toggle (Vault → Language) backed by a persisted preference; static UI strings translate via a central catalog, interpolated sentences fall back to the base language.
+- **File import/export**: pick `.json`/`.txt` files (alphabet, full backup, or sealed backup) and export sealed backups directly to a folder, in addition to the clipboard dialogs.
 - **Local Vault & Portability**:
   - Save, load, rename, and delete named alphabets with atomic JSON persistence.
   - Export/import individual alphabets or full collection backups (`Backup Geral`).
@@ -63,7 +65,7 @@ KRYPHRASIS/
 │   ├── theme.py                  # Color palette, surface helpers & typography
 │   ├── components/               # AppButton, AppTextInput, AppPopup, Toast & dialogs
 │   └── screens/                  # Editor, Encrypt, Decrypt & Vault screens
-└── tests/                        # Unit & Kivy UI integration test suite (195 tests)
+└── tests/                        # Unit & Kivy UI integration test suite (203 tests)
 ```
 
 ---
@@ -109,6 +111,8 @@ python assets/generate_adaptive_icons.py
 
 buildozer -v android debug
 ```
+
+Pushing a `v*` tag runs the **Release** workflow (verify → Android APK + desktop PyInstaller builds → GitHub Release). See `RELEASING.md`.
 
 ---
 

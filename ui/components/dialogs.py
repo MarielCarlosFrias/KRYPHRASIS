@@ -1,17 +1,20 @@
 """Diálogos, modais sem borda dupla e notificações Toast para o KRYPHRASIS."""
 from collections.abc import Callable
+from pathlib import Path
 
 from kivy.clock import Clock
 from kivy.core.clipboard import Clipboard
 from kivy.core.window import Window
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.filechooser import FileChooserIconView
 from kivy.uix.gridlayout import GridLayout
 from kivy.uix.modalview import ModalView
 from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.widget import Widget
 
+from core.i18n import tr
 from ui.components.buttons import AppButton
 from ui.components.inputs import AppTextInput
 from ui.theme import THEME, apply_surface, make_label, make_wrapping_label
@@ -21,6 +24,8 @@ class AppPopup(Popup):
     """Popup estilizado sem moldura dupla e com ajuste responsivo ao ecrã."""
 
     def __init__(self, on_escape: Callable[[], None] | None = None, **kwargs):
+        if isinstance(kwargs.get("title"), str):
+            kwargs["title"] = tr(kwargs["title"])
         self._on_escape = on_escape
         self._desired_height = kwargs.get("height", dp(240))
         kwargs.setdefault("title_color", THEME["text_primary"])
@@ -302,7 +307,7 @@ def show_input_dialog(
         val = text_field.text.strip()
         err = on_confirm(val)
         if err:
-            error_label.text = str(err)
+            error_label.text = tr(str(err))
             text_field.set_error_state(True)
             return
         modal.dismiss()
@@ -380,6 +385,76 @@ def show_json_dialog(
     close_btn.bind(on_release=lambda *_: modal.dismiss())
     actions.add_widget(close_btn)
 
+    card.add_widget(actions)
+    modal.open()
+    return modal
+
+
+def show_file_picker(
+    title: str,
+    on_select: Callable[[str], None],
+    *,
+    save_mode: bool = False,
+    default_filename: str = "kryphrasis_export.txt",
+    filters: list[tuple[str, list[str]]] | None = None,
+) -> ModalView:
+    """Seletor de ficheiro/pasta num popup (Kivy FileChooser).
+
+    Em modo de leitura devolve o caminho do ficheiro escolhido; em modo
+    de gravação devolve pasta escolhida + nome do campo de texto.
+    """
+    modal, card = _create_modal(title, width_ratio=0.92, height=470)
+    chooser = FileChooserIconView(
+        path=str(Path.home()),
+        dirselect=False,
+        multiple=False,
+        filters=filters or [],
+        size_hint_y=None,
+        height=dp(250),
+    )
+    card.add_widget(chooser)
+
+    filename_input = None
+    if save_mode:
+        filename_input = AppTextInput(
+            text=default_filename, hint="nome-do-ficheiro.txt", multiline=False, height=42
+        )
+        card.add_widget(filename_input)
+
+    error_label = make_wrapping_label("", color=THEME["crimson"], font_size=11)
+    card.add_widget(error_label)
+
+    actions = GridLayout(cols=2, size_hint_y=None, height=dp(44), spacing=dp(8))
+    cancel_btn = AppButton(text="Cancelar", variant="secondary", height=44, font_size=12)
+    confirm_btn = AppButton(
+        text="Selecionar Pasta" if save_mode else "Selecionar Ficheiro",
+        variant="primary", height=44, font_size=12,
+    )
+
+    def _choose(*_):
+        if save_mode:
+            folder = Path(chooser.path)
+            name = (filename_input.text.strip() if filename_input else "") or default_filename
+            if "/" in name or "\\" in name:
+                error_label.text = tr("Escolha um ficheiro .json ou .txt com o alfabeto/backup.")
+                return
+            target = folder / name
+        else:
+            if not chooser.selection:
+                error_label.text = tr("Escolha um ficheiro .json ou .txt com o alfabeto/backup.")
+                return
+            target = Path(chooser.selection[0])
+            if target.is_dir():
+                chooser.path = str(target)
+                return
+        modal.dismiss()
+        on_select(str(target))
+
+    chooser.bind(on_submit=lambda *_: _choose())
+    cancel_btn.bind(on_release=lambda *_: modal.dismiss())
+    confirm_btn.bind(on_release=_choose)
+    actions.add_widget(cancel_btn)
+    actions.add_widget(confirm_btn)
     card.add_widget(actions)
     modal.open()
     return modal

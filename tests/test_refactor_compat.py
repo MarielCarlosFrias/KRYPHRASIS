@@ -137,6 +137,23 @@ class BackupCompatTests(unittest.TestCase):
         self.assertIn("modo selado com palavra-passe", SECURITY_NOTICE)
 
 
+class ClassifyImportTests(unittest.TestCase):
+    def test_backup_alphabet_and_invalid(self):
+        from storage.app_state import classify_import_text
+
+        self.assertEqual(
+            classify_import_text('{"alphabets": {"Um": {"A": "1"}}}'), "backup"
+        )
+        self.assertEqual(
+            classify_import_text('{"type": "kryphrasis_full_backup", "alphabets": {}}'),
+            "backup",
+        )
+        self.assertEqual(classify_import_text('{"name": "Um", "mapping": {"A": "1"}}'), "alphabet")
+        self.assertEqual(classify_import_text('{"A": "1"}'), "alphabet")
+        with self.assertRaises(ValueError):
+            classify_import_text("isto não é json")
+
+
 class VersionConsistencyTests(unittest.TestCase):
     def test_single_version_everywhere(self):
         from core import __version__

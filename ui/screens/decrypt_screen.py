@@ -13,6 +13,7 @@ from kivy.uix.screenmanager import Screen
 from kivy.uix.scrollview import ScrollView
 
 from core.cipher import count_token_frequencies, suggest_frequency_guesses
+from core.i18n import tr
 from core.secure_cipher import decrypt_with_passphrase, is_sealed_token
 from core.solver import solve_substitution
 from ui.components.buttons import AppButton
@@ -468,7 +469,7 @@ class DecryptScreen(Screen):
         guesses_snapshot = dict(self.app.guesses)
         if getattr(self, "btn_solve_guesses", None) is not None:
             self.btn_solve_guesses.disabled = True
-            self.btn_solve_guesses.text = "A resolver..."
+            self.btn_solve_guesses.text = tr("A resolver...")
         future = self._solve_executor_or_create().submit(
             solve_substitution, text, guesses_snapshot
         )
@@ -491,7 +492,7 @@ class DecryptScreen(Screen):
             return  # pergunta antiga: cancelada ou substituída por outra
         if getattr(self, "btn_solve_guesses", None) is not None:
             self.btn_solve_guesses.disabled = False
-            self.btn_solve_guesses.text = "Resolver Automaticamente"
+            self.btn_solve_guesses.text = tr("Resolver Automaticamente")
         if self.cipher_input.text != source_text:
             self.app.notify("O texto mudou durante a resolução; resultado ignorado")
             return
@@ -599,7 +600,7 @@ class DecryptScreen(Screen):
         if not is_sealed_token(text):
             if self.decrypted_output.text:
                 self.decrypted_output.text = ""
-            self.decrypt_error_label.text = (
+            self.decrypt_error_label.text = tr(
                 "O Modo C abre mensagens seladas (KRYPH1:) criadas em "
                 "Cifrar → Selar com Palavra-passe."
             )
@@ -608,7 +609,7 @@ class DecryptScreen(Screen):
         if not self.secure_passphrase:
             if self.decrypted_output.text:
                 self.decrypted_output.text = ""
-            self.decrypt_error_label.text = (
+            self.decrypt_error_label.text = tr(
                 "Introduza a palavra-passe do selo e prima Decifrar."
             )
             self._remember_decryption_state()

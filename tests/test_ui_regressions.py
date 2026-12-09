@@ -195,6 +195,34 @@ class KivyIntegrationRegressions(unittest.TestCase):
         self.assertIn("Secreto", self.app.saved_alphabets)
         self.assertEqual(self.app.saved_alphabets["Secreto"]["A"], "Ω")
 
+    def test_language_preference_switches_translation(self):
+        from core.i18n import set_language, tr
+
+        try:
+            self.app.set_preference("language", "en")
+            self.assertTrue(self.app.flush_autosave())
+            set_language(str(self.app.prefs.get("language", "pt")))
+            self.assertEqual(tr("Guardar"), "Save")
+            self.assertEqual(tr("Cancelar"), "Cancel")
+        finally:
+            set_language("pt")
+            self.app.set_preference("language", "pt")
+            self.app.flush_autosave()
+
+    def test_import_file_text_and_write_export_file(self):
+        from core.secure_cipher import is_sealed_token
+
+        payload = self.app.export_active_json()
+        target = Path(self.temp_dir.name) / "alfabeto.json"
+        target.write_text(payload, encoding="utf-8")
+        self.app.vault_screen._handle_imported_file_text(target.read_text(encoding="utf-8"))
+        self.assertEqual(self.app.active_alphabet_name, "Cifra inicial (2)")
+
+        sealed = self.app.export_sealed_full_backup("frase longa de teste")
+        out = Path(self.temp_dir.name) / "backup_selado.txt"
+        self.app.vault_screen._write_export_file(str(out), sealed)
+        self.assertTrue(is_sealed_token(out.read_text(encoding="utf-8").strip()))
+
     def test_failed_save_returns_error_instead_of_success(self):
         self.app.repository.save = Mock(side_effect=OSError("disco cheio"))
         error = self.app.save_named_alphabet("Novo")

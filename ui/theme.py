@@ -8,6 +8,8 @@ from kivy.metrics import dp
 from kivy.uix.label import Label
 from kivy.uix.widget import Widget
 
+from core.i18n import tr
+
 # Paleta refinada Obsidian Dark + Emerald Accent
 THEME = {
     "bg_window": (0.051, 0.067, 0.090, 1.0),        # #0D1117 - Fundo profundo
@@ -83,8 +85,8 @@ def apply_surface(
 
 
 def format_count(count: int, singular: str, plural: str) -> str:
-    """Formata contadores portugueses sem formas como '1 tokens'."""
-    return f"{count} {singular if count == 1 else plural}"
+    """Formata contadores sem formas como '1 tokens' (traduz o substantivo)."""
+    return f"{count} {tr(singular) if count == 1 else tr(plural)}"
 
 
 def make_label(
@@ -97,7 +99,7 @@ def make_label(
 ) -> Label:
     """Cria um Label padronizado com quebra de linha ajustável."""
     lbl = Label(
-        text=text,
+        text=tr(text),
         color=color or THEME["text_secondary"],
         font_size=dp(font_size),
         bold=bold,
@@ -119,7 +121,7 @@ def make_wrapping_label(
 ) -> Label:
     """Label com altura dinâmica; desaparece do layout quando está vazio."""
     lbl = Label(
-        text=text,
+        text=tr(text),
         color=color or THEME["text_secondary"],
         font_size=dp(font_size),
         halign=halign,

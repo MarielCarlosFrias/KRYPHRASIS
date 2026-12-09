@@ -6,7 +6,28 @@ continua dono do estado vivo; estas funções apenas o copiam, validam e
 propõem nomes únicos.
 """
 
+import json
+
+from storage.alphabet_repository import ACCEPTED_BACKUP_TYPES
+
 MAX_ALPHABET_NAME_LENGTH = 80
+
+
+def classify_import_text(text: str) -> str:
+    """Classifica um texto importado: "backup" (coleção) ou "alphabet".
+
+    Levanta ValueError com mensagem legível se não for JSON válido.
+    Selos KRYPH1: não são JSON e devem ser tratados antes, pela UI.
+    """
+    try:
+        payload = json.loads(text)
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise ValueError("O ficheiro não contém JSON válido.") from exc
+    if isinstance(payload, dict) and (
+        "alphabets" in payload or payload.get("type") in ACCEPTED_BACKUP_TYPES
+    ):
+        return "backup"
+    return "alphabet"
 
 
 def copy_collection(collection: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:

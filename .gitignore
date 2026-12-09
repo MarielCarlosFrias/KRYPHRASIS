@@ -30,3 +30,9 @@ refapp/
 # Relatórios de cobertura locais
 .coverage
 htmlcov/
+
+# Builds locais (PyInstaller/Buildozer)
+dist/
+build/
+.buildozer/
+kryphrasis.spec

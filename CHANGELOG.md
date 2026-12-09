@@ -15,13 +15,22 @@
   version from `core.__version__` (single source; 1.3.0).
 - **CI coverage report** (`pytest-cov`, core+storage).
 
-### Known future work (assessed, deferred deliberately)
-- English UI toggle (i18n): strings are spread across every screen;
-  needs a dedicated refactor with its own test pass.
-- Native file picker for import/export on Android: Kivy's FileChooser
-  plus scoped storage is fragile; the clipboard dialogs work everywhere.
-- Release automation (signed APK/desktop builds in CI): needs store
-  credentials and long Buildozer runs; local builds remain the path.
+- **Language toggle PT/EN** (`core/i18n.py`): static UI strings are
+  translated through the central funnels (`make_label`, `AppButton`,
+  `AppTextInput`, dialogs, toasts) from a PT→EN catalog; switching
+  persists the preference and restarts (desktop) or asks for a manual
+  restart (Android). Interpolated/dynamic sentences fall back to the
+  base language — known limitation, covered by the catalog test.
+- **File picker import/export** (Cofre): Kivy FileChooser popup for
+  importing alphabet/full-backup/sealed files and exporting sealed
+  backups straight to a chosen folder. On modern Android the chooser
+  can only reach app-accessible folders; clipboard dialogs remain the
+  fallback everywhere.
+- **Release automation** (`.github/workflows/release.yml`): tag
+  pushes run verify (lint/mypy/tests) → Android APK via Buildozer
+  (signed when keystore secrets are set, debug otherwise) + desktop
+  PyInstaller builds (Linux/Windows, smoke-tested locally) → GitHub
+  Release with artifacts. See `RELEASING.md`.
 - **Passphrase-sealed encryption** (`core/secure_cipher.py`): real
   authenticated encryption (PBKDF2-HMAC-SHA256, 600k iterations,
   encrypt-then-MAC, stdlib only, `KRYPH1:` tokens) for actual secrets.

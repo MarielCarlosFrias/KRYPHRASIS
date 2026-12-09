@@ -29,6 +29,7 @@ from core.cipher import (
     invert_mapping,
 )
 from core.constants import BASE_CHARS
+from core.i18n import set_language, tr
 from core.secure_cipher import decrypt_with_passphrase, encrypt_with_passphrase
 from core.validator import inspect_mapping
 from storage.alphabet_repository import (
@@ -38,6 +39,7 @@ from storage.alphabet_repository import (
 )
 from storage.app_state import (
     build_snapshot,
+    classify_import_text,
     copy_collection,
     unique_alphabet_name,
     validate_alphabet_name,
@@ -201,6 +203,7 @@ class KryphrasisApp(App):
         self.saved_alphabets, self.active_alphabet_name = self.repository.load()
         self.saved_guesses = dict(self.repository.saved_guesses)
         self.prefs = dict(self.repository.saved_prefs)
+        set_language(str(self.prefs.get("language", "pt")))
         self.mapping = dict(self.saved_alphabets.get(self.active_alphabet_name, {}))
         self.guesses = dict(self.saved_guesses.get(self.active_alphabet_name, {}))
 
@@ -333,7 +336,7 @@ class KryphrasisApp(App):
         self.logo_box.size = (0, 0) if very_compact else (dp(42), dp(42))
         self.logo_box.opacity = 0 if very_compact else 1
         self.brand_title.text = "KRYPHRASIS"
-        self.brand_tagline.text = "" if compact else "CIFRAS · DADOS LOCAIS"
+        self.brand_tagline.text = "" if compact else tr("CIFRAS · DADOS LOCAIS")
         self.header_status.font_size = dp(10 if compact else 11)
         for button in self.nav_buttons.values():
             button.set_icon_visible(not compact)
@@ -408,6 +411,7 @@ class KryphrasisApp(App):
             return
         if self._feedback_event is not None:
             self._feedback_event.cancel()
+        message = tr(message)
         self.feedback_label.text = message
         self.feedback_label.color = THEME["crimson" if error else "emerald"]
         if self.root is not None:
@@ -985,6 +989,11 @@ class KryphrasisApp(App):
     def export_sealed_full_backup(self, passphrase: str) -> str:
         """Backup completo selado: os alfabetos não viajam em claro."""
         return encrypt_with_passphrase(self.export_full_backup_json(), passphrase)
+
+    @staticmethod
+    def classify_import_text(text: str) -> str:
+        """Delegado de `storage.app_state.classify_import_text`."""
+        return classify_import_text(text)
 
     def restore_sealed_backup(self, token: str, passphrase: str) -> str | None:
         try:

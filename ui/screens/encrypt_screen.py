@@ -8,6 +8,7 @@ from kivy.uix.gridlayout import GridLayout
 from kivy.uix.screenmanager import Screen
 from kivy.uix.scrollview import ScrollView
 
+from core.i18n import tr
 from core.secure_cipher import encrypt_with_passphrase
 from ui.components.buttons import AppButton
 from ui.components.dialogs import show_info_dialog, show_input_dialog
@@ -168,10 +169,10 @@ class EncryptScreen(Screen):
 
     def _sync_accents_button(self):
         if self.remove_accents:
-            self.btn_accents_toggle.text = "Remover acentos (Á→A, Ç→C): ON"
+            self.btn_accents_toggle.text = tr("Remover acentos (Á→A, Ç→C): ON")
             self.btn_accents_toggle.set_variant("emerald_subtle")
         else:
-            self.btn_accents_toggle.text = "Remover acentos: OFF (Manter originais)"
+            self.btn_accents_toggle.text = tr("Remover acentos: OFF (Manter originais)")
             self.btn_accents_toggle.set_variant("outline")
 
     def _on_input_change(self, _instance, value: str):

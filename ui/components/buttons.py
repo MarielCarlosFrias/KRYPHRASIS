@@ -17,6 +17,7 @@ from kivy.metrics import dp
 from kivy.uix.behaviors import FocusBehavior
 from kivy.uix.button import Button
 
+from core.i18n import tr
 from ui.theme import SYMBOL_FONT, THEME, apply_surface
 
 
@@ -38,6 +39,7 @@ class AppButton(FocusBehavior, Button):
         radius: float = 8,
         **kwargs,
     ):
+        text = tr(text)
         self.variant = variant
         self.radius = radius
         self.icon_name = icon_name
