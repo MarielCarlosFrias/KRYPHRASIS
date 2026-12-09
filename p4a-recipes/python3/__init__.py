@@ -416,7 +416,9 @@ class Python3Recipe(TargetPythonRecipe):
             longer used...uses .pyc (https://www.python.org/dev/peps/pep-0488)
         '''
         args = [self.ctx.hostpython]
-        if self.ctx.optimize_python:
+        # LOCAL: o atributo optimize_python foi removido do Context
+        # atual; sem ele, comporta-se como o default histórico (False).
+        if getattr(self.ctx, "optimize_python", False):
             # -OO = strip docstrings and asserts
             args.append('-OO')
         args += ['-m', 'compileall', '-b', '-f', '-q', dir]
