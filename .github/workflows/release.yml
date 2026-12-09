@@ -95,7 +95,7 @@ jobs:
         # rc mais recente (38.0.0rc1 inexistente). Depois instalamos
         # manualmente a build-tools 35.0.0 e saltamos o auto-update.
         run: |
-          printf 'pip==24.3.1\nsetuptools==80.9.0\nwheel==0.45.1\nCython==3.0.12\n' > pip-constraint.txt
+          printf 'pip==24.3.1\nCython==3.0.12\n' > pip-constraint.txt
           # Sem o constraint nesta fase: ele parte a instalação das
           # dependências do próprio p4a no ambiente do runner.
           PIP_CONSTRAINT= buildozer -v android debug > /tmp/first-build.log 2>&1 || true
