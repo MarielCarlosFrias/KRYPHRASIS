@@ -176,10 +176,12 @@ jobs:
             > diag.log 2>&1; echo "diag import exit=$?"
           tail -15 diag.log | cat -n | while IFS= read -r line; do
             echo "::warning title=Diag import::$line"; done
+          # `|| build_status=$?` é essencial: o shell corre com set -e e
+          # um comando falhado sairia antes de emitirmos o diagnóstico.
+          build_status=0
           pyinstaller --noconfirm --clean --name kryphrasis \
             --add-data "assets${SEP}assets" \
-            main.py > pyinstaller.log 2>&1
-          build_status=$?
+            main.py > pyinstaller.log 2>&1 || build_status=$?
           if [ "$build_status" -ne 0 ]; then
             tail -30 pyinstaller.log | cat -n | while IFS= read -r line; do
               echo "::error title=PyInstaller tail::$line"; done
