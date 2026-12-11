@@ -146,8 +146,11 @@ jobs:
         if: runner.os == 'macOS'
         # Nomes atuais do Homebrew: sdl2* passou para sdl2-compat e
         # libglib é apenas `glib` (verificado na API formulae.brew.sh).
+        # Sem `gstreamer`: o symlink libgstnice quebrado da fórmula
+        # 1.28.9 fazia o PyInstaller morrer com FileNotFoundError na
+        # análise de binários (diagnóstico real de CI, run 48764720948).
         run: |
-          brew install sdl2-compat sdl2_image sdl2_mixer sdl2_ttf glib gstreamer
+          brew install sdl2-compat sdl2_image sdl2_mixer sdl2_ttf glib
       - name: Libs SDL (Linux)
         if: runner.os == 'Linux'
         run: |

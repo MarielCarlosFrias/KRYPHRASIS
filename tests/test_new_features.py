@@ -407,8 +407,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("kryphrasis-macos.zip", workflow)
         self.assertIn("runner.os == 'macOS'", workflow)
         # Fórmulas Homebrew atuais (sdl2/libgl/libglib já não existem).
-        self.assertIn("brew install sdl2-compat sdl2_image sdl2_mixer sdl2_ttf glib gstreamer",
+        self.assertIn("brew install sdl2-compat sdl2_image sdl2_mixer sdl2_ttf glib\n",
                       workflow)
+        # gstreamer fora: symlink libgstnice partido abortava o PyInstaller.
+        self.assertNotIn("brew install sdl2-compat sdl2_image sdl2_mixer sdl2_ttf glib gstreamer",
+                         workflow)
         # O job desktop continua dependente da verificação completa.
         self.assertIn("needs: verify", workflow)
 
