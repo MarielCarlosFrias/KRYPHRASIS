@@ -144,8 +144,10 @@ jobs:
       # das libs do sistema (libmtdev1 falha sem isto no Linux).
       - name: Libs SDL (macOS)
         if: runner.os == 'macOS'
+        # Nomes atuais do Homebrew: sdl2* passou para sdl2-compat e
+        # libglib é apenas `glib` (verificado na API formulae.brew.sh).
         run: |
-          brew install sdl2 sdl2_image sdl2_mixer sdl2_ttf libgl libglib gstreamer
+          brew install sdl2-compat sdl2_image sdl2_mixer sdl2_ttf glib gstreamer
       - name: Libs SDL (Linux)
         if: runner.os == 'Linux'
         run: |
