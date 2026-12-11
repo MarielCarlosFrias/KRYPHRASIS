@@ -171,11 +171,10 @@ jobs:
           KIVY_WINDOW: ${{ runner.os == 'Windows' && 'sdl2' || 'mock' }}
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then SEP=";"; else SEP=":"; fi
-          # Diagnóstico (anotações numeradas legíveis na página do run):
+          # Diagnóstico rápido de importação (sem anotações: poupar o
+          # orçamento de anotações para o tail do PyInstaller):
           python -c "import kivy.core.window; print('WINDOW_IMPORT_OK')" \
-            > diag.log 2>&1; echo "diag import exit=$?"
-          tail -15 diag.log | cat -n | while IFS= read -r line; do
-            echo "::warning title=Diag import::$line"; done
+            > diag.log 2>&1; echo "diag import exit=$?"; tail -3 diag.log
           # `|| build_status=$?` é essencial: o shell corre com set -e e
           # um comando falhado sairia antes de emitirmos o diagnóstico.
           build_status=0
@@ -183,8 +182,13 @@ jobs:
             --add-data "assets${SEP}assets" \
             main.py > pyinstaller.log 2>&1 || build_status=$?
           if [ "$build_status" -ne 0 ]; then
-            tail -30 pyinstaller.log | cat -n | while IFS= read -r line; do
+            # Só 10 linhas: a página do run mostra no máx. ~10 anotações
+            # por título, por isso o fim do log tem de caber nesse teto.
+            tail -10 pyinstaller.log | cat -n | while IFS= read -r line; do
               echo "::error title=PyInstaller tail::$line"; done
+            grep -E "ERROR:|CRITICAL:" pyinstaller.log | tail -5 | cat -n \
+              | while IFS= read -r line; do
+                echo "::error title=PyInstaller ERROR::$line"; done
             exit 1
           fi
           tail -20 pyinstaller.log
