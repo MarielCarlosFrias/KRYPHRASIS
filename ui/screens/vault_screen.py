@@ -34,6 +34,7 @@ class VaultScreen(Screen):
         super().__init__(**kwargs)
         self.app = app_controller
         self._rendered_state = None
+        self._vault_query = ""
         self._last_active_name = app_controller.active_alphabet_name
         self._build_ui()
         Window.bind(width=self._on_window_width)
@@ -151,6 +152,42 @@ class VaultScreen(Screen):
         btn_language.bind(on_release=lambda *_: self._open_language_dialog())
         body.add_widget(btn_language)
 
+        # Pesquisa de alfabetos guardados.
+        self.search_input = AppTextInput(
+            hint="Pesquisar alfabeto guardado...",
+            multiline=False, height=42, font_size=12,
+        )
+        self.search_input.bind(text=self._on_search_change)
+        body.add_widget(self.search_input)
+
+        # Cofre cifrado em repouso + tema/fonte + QR do alfabeto ativo.
+        master_grid = GridLayout(cols=2, size_hint_y=None, height=dp(48), spacing=dp(8))
+        self.btn_master = AppButton(
+            text="Palavra-passe Mestra (cifrar cofre local)",
+            variant="emerald_subtle", height=48, font_size=11,
+        )
+        self.btn_master.bind(on_release=lambda *_: self._open_master_dialog())
+        self.btn_unlock = AppButton(
+            text="Desbloquear Cofre", variant="primary", height=48, font_size=11,
+        )
+        self.btn_unlock.bind(on_release=lambda *_: self.prompt_unlock())
+        master_grid.add_widget(self.btn_master)
+        master_grid.add_widget(self.btn_unlock)
+        body.add_widget(master_grid)
+
+        appearance_grid = GridLayout(cols=2, size_hint_y=None, height=dp(104), spacing=dp(8))
+        btn_theme = AppButton(text="Tema Escuro/Claro", variant="ghost", height=48, font_size=11)
+        btn_theme.bind(on_release=lambda *_: self._toggle_theme())
+        btn_font = AppButton(text="Fonte: Normal/Grande", variant="ghost", height=48, font_size=11)
+        btn_font.bind(on_release=lambda *_: self._cycle_font_scale())
+        btn_qr = AppButton(text="QR do Alfabeto Ativo", variant="ghost", height=48, font_size=11)
+        btn_qr.bind(on_release=lambda *_: self._show_active_qr())
+        btn_qr_read = AppButton(text="Ler QR de Imagem", variant="ghost", height=48, font_size=11)
+        btn_qr_read.bind(on_release=lambda *_: self._open_read_qr_dialog())
+        for btn in (btn_theme, btn_font, btn_qr, btn_qr_read):
+            appearance_grid.add_widget(btn)
+        body.add_widget(appearance_grid)
+
         # 3. Lista de Alfabetos Guardados
         self.alphabets_header = make_label(
             "ALFABETOS GUARDADOS (0)", height=28, color=THEME["text_primary"], font_size=13, bold=True
@@ -173,6 +210,40 @@ class VaultScreen(Screen):
         )
         body.add_widget(self.file_info_label)
 
+        # Histórico opt-in de mensagens (desligado por omissão — privacidade).
+        self.history_header = make_label(
+            "HISTÓRICO (desativado)", height=28, color=THEME["text_primary"],
+            font_size=13, bold=True,
+        )
+        body.add_widget(self.history_header)
+        history_grid = GridLayout(cols=2, size_hint_y=None, height=dp(104), spacing=dp(8))
+        self.btn_history_toggle = AppButton(
+            text="Ativar Histórico", variant="secondary", height=48, font_size=11,
+        )
+        self.btn_history_toggle.bind(on_release=lambda *_: self._toggle_history())
+        btn_history_clear = AppButton(
+            text="Limpar Histórico", variant="danger_subtle", height=48, font_size=11,
+        )
+        btn_history_clear.bind(on_release=lambda *_: self._clear_history())
+        self.btn_drafts_toggle = AppButton(
+            text="Guardar Rascunhos", variant="secondary", height=48, font_size=11,
+        )
+        self.btn_drafts_toggle.bind(on_release=lambda *_: self._toggle_drafts())
+        btn_drafts_clear = AppButton(
+            text="Limpar Rascunhos", variant="danger_subtle", height=48, font_size=11,
+        )
+        btn_drafts_clear.bind(on_release=lambda *_: self._clear_drafts())
+        history_grid.add_widget(self.btn_history_toggle)
+        history_grid.add_widget(btn_history_clear)
+        history_grid.add_widget(self.btn_drafts_toggle)
+        history_grid.add_widget(btn_drafts_clear)
+        body.add_widget(history_grid)
+        self.history_container = BoxLayout(
+            orientation="vertical", size_hint_y=None, spacing=dp(8))
+        self.history_container.bind(minimum_height=self.history_container.setter("height"))
+        body.add_widget(self.history_container)
+        self.refresh_history()
+
         scroll.add_widget(body)
         self.add_widget(scroll)
 
@@ -182,15 +253,28 @@ class VaultScreen(Screen):
         self.portability_grid.cols = 2 if compact else 4
         self.portability_grid.height = dp(104 if compact else 48)
 
+    def _on_search_change(self, _instance, value: str):
+        self._vault_query = value.strip().casefold()
+        self._rendered_state = None
+        self.refresh_list()
+
+    def _is_master_enabled(self) -> bool:
+        repository = getattr(self.app, "repository", None)
+        return bool(repository is not None and repository.is_encrypted)
+
     def refresh_list(self):
         """Atualiza cartões só quando os dados mudam e preserva o nome digitado."""
         active = self.app.active_alphabet_name
         saved = {name: dict(mapping) for name, mapping in self.app.saved_alphabets.items()}
         if active in saved:
             saved[active] = dict(self.app.mapping)
-        state = (active, saved)
+        state = (active, saved, self._vault_query, self._is_master_enabled(),
+                 getattr(self.app, "_vault_locked", False))
         if state == self._rendered_state:
             return
+        self.btn_unlock.disabled = not getattr(self.app, "_vault_locked", False)
+        self.btn_master.text = tr("Remover Cifragem do Cofre") if self._is_master_enabled() \
+            else tr("Palavra-passe Mestra (cifrar cofre local)")
 
         previous_active = self._last_active_name
         if not self.name_input.text.strip() or self.name_input.text == previous_active:
@@ -200,11 +284,13 @@ class VaultScreen(Screen):
         self.alphabets_header.text = tr(f"ALFABETOS GUARDADOS ({len(saved)})")
 
         for name, mapping in saved.items():
+            if self._vault_query and self._vault_query not in name.casefold():
+                continue
             is_active = (name == active)
             card = BoxLayout(
                 orientation="vertical",
                 size_hint_y=None,
-                height=dp(118),
+                height=dp(152),
                 padding=[dp(12), dp(10)],
                 spacing=dp(8),
             )
@@ -235,8 +321,21 @@ class VaultScreen(Screen):
             header_row.add_widget(lbl_count)
             card.add_widget(header_row)
 
+            entry = (getattr(self.app, "alphabet_metadata", {}) or {}).get(name, {})
+            created = entry.get("created", "")
+            modified = entry.get("modified", "")
+            if created or modified:
+                dates = []
+                if created:
+                    dates.append(f"Criado: {created[:16].replace('T', ' ')}")
+                if modified:
+                    dates.append(f"Editado: {modified[:16].replace('T', ' ')}")
+                card.add_widget(make_label(
+                    " · ".join(dates), height=18,
+                    color=THEME["text_secondary"], font_size=10))
+
             # Barra de Ações do Alfabeto
-            btn_grid = GridLayout(cols=4, size_hint_y=None, height=dp(48), spacing=dp(6))
+            btn_grid = GridLayout(cols=3, size_hint_y=None, height=dp(104), spacing=dp(6))
 
             # 1. Ativar
             btn_activate = AppButton(
@@ -263,6 +362,16 @@ class VaultScreen(Screen):
             btn_del = AppButton(text="Apagar", variant="danger", height=48, font_size=11)
             btn_del.bind(on_release=lambda _b, n=name: self._confirm_delete(n))
             btn_grid.add_widget(btn_del)
+
+            # 5. Duplicar
+            btn_dup = AppButton(text="Duplicar", variant="secondary", height=48, font_size=11)
+            btn_dup.bind(on_release=lambda _b, n=name: self._duplicate_alphabet(n))
+            btn_grid.add_widget(btn_dup)
+
+            # 6. Pré-visualizar mapeamento
+            btn_preview = AppButton(text="Ver Mapa", variant="secondary", height=48, font_size=11)
+            btn_preview.bind(on_release=lambda _b, n=name: self._preview_alphabet(n))
+            btn_grid.add_widget(btn_preview)
 
             card.add_widget(btn_grid)
             self.cards_container.add_widget(card)
@@ -300,6 +409,268 @@ class VaultScreen(Screen):
             show_info_dialog("Não foi possível ativar", error)
         else:
             self.app.notify(f'Alfabeto "{name}" ativado')
+
+    def _duplicate_alphabet(self, name: str):
+        error = self.app.duplicate_alphabet(name)
+        self.refresh_list()
+        if error:
+            show_info_dialog("Não foi possível duplicar", error)
+        else:
+            self.app.notify(f'Alfabeto "{name}" duplicado')
+
+    def _preview_alphabet(self, name: str):
+        mapping = self.app.mapping if name == self.app.active_alphabet_name \
+            else self.app.saved_alphabets.get(name, {})
+        lines = [f"{char!r} -> {token}" for char, token in mapping.items()]
+        show_json_dialog(
+            title=f"Mapa: {name}",
+            initial_text="\n".join(lines) or "(mapeamento vazio)",
+            mode="export",
+            on_copied=lambda: self.app.notify("Mapa copiado"),
+        )
+
+    # ----------------- Cofre cifrado, tema, QR, histórico -----------------
+    def prompt_unlock(self):
+        """Pede a palavra-passe mestra e desbloqueia o cofre cifrado."""
+        def _confirm(passphrase: str):
+            error = self.app.unlock_vault(passphrase)
+            if error:
+                return error
+            self.app.notify("Cofre desbloqueado")
+            return None
+
+        show_input_dialog(
+            "Desbloquear Cofre",
+            "Palavra-passe mestra do cofre local:",
+            "",
+            _confirm,
+            confirm_text="Desbloquear",
+            hint="palavra-passe do selo...",
+            password=True,
+        )
+
+    def _open_master_dialog(self):
+        if self._is_master_enabled() and not getattr(self.app, "_vault_locked", False):
+            show_confirm_dialog(
+                "Remover cifragem do cofre?",
+                "O ficheiro local passará a ser gravado em texto claro. "
+                "Só o faça se compreender o risco.",
+                on_confirm=self._remove_master,
+                confirm_text="Remover cifragem",
+                is_danger=True,
+            )
+            return
+
+        def _confirm(passphrase: str):
+            if len(passphrase) < 8:
+                return "Use uma palavra-passe de pelo menos 8 caracteres."
+            error = self.app.set_master_passphrase(passphrase)
+            if error:
+                return error
+            self.refresh_list()
+            self.app.notify("Cofre local cifrado com palavra-passe mestra")
+            return None
+
+        show_input_dialog(
+            "Palavra-passe Mestra",
+            "Nova palavra-passe mestra (mín. 8 caracteres):",
+            "",
+            _confirm,
+            confirm_text="Cifrar Cofre",
+            hint="frase longa e única...",
+            password=True,
+            confirm_password=True,
+            strength=True,
+        )
+
+    def _remove_master(self):
+        error = self.app.remove_master_passphrase()
+        self.refresh_list()
+        if error:
+            show_info_dialog("Não foi possível remover a cifragem", error)
+        else:
+            self.app.notify("Cifragem do cofre removida")
+
+    def _restart_after_pref(self):
+        self.app.flush_autosave(show_errors=False)
+        if platform == "android":
+            self.app.notify("Idioma guardado; reabra a aplicação para aplicar")
+            return
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+
+    def _toggle_theme(self):
+        current = str(self.app.prefs.get("theme", "dark"))
+        self.app.set_preference("theme", "light" if current != "light" else "dark")
+        show_confirm_dialog(
+            "Aplicar tema?",
+            "O novo tema aplica-se ao reiniciar a aplicação.",
+            on_confirm=self._restart_after_pref,
+            confirm_text="Reiniciar agora",
+        )
+
+    def _cycle_font_scale(self):
+        current = str(self.app.prefs.get("font_scale", "1.0"))
+        nxt = {"1.0": "1.15", "1.15": "1.3"}.get(current, "1.0")
+        self.app.set_preference("font_scale", nxt)
+        show_confirm_dialog(
+            "Aplicar tamanho de fonte?",
+            "O novo tamanho de fonte aplica-se ao reiniciar a aplicação.",
+            on_confirm=self._restart_after_pref,
+            confirm_text="Reiniciar agora",
+        )
+
+    def _show_active_qr(self):
+        try:
+            payload = self.app.export_active_json()
+        except (TypeError, ValueError) as exc:
+            show_info_dialog("Não foi possível gerar o QR", str(exc))
+            return
+        self._show_qr_dialog(payload, f"QR: {self.app.active_alphabet_name}")
+
+    def _show_qr_dialog(self, content: str, title: str):
+        from core.qr import qr_matrix
+
+        try:
+            matrix = qr_matrix(content)
+        except RuntimeError as exc:
+            show_info_dialog("QR Indisponível", str(exc))
+            return
+        except Exception as exc:
+            show_info_dialog(
+                "QR Indisponível",
+                f"O conteúdo não cabe num código QR legível ({exc}). "
+                "Use exportar/importar por ficheiro.")
+            return
+        from kivy.graphics import Color, Rectangle
+        from kivy.uix.widget import Widget
+
+        size = len(matrix)
+        cell = max(2.0, min(8.0, 280.0 / max(1, size)))
+        canvas_widget = Widget(size_hint=(None, None), size=(dp(size * cell), dp(size * cell)))
+        with canvas_widget.canvas:
+            Color(1, 1, 1, 1)
+            Rectangle(pos=canvas_widget.pos, size=canvas_widget.size)
+            Color(0, 0, 0, 1)
+            for row, line in enumerate(matrix):
+                for col, dark in enumerate(line):
+                    if dark:
+                        Rectangle(pos=(canvas_widget.x + col * dp(cell),
+                                       canvas_widget.y + (size - 1 - row) * dp(cell)),
+                                  size=(dp(cell), dp(cell)))
+        box = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(14))
+        apply_surface(box, THEME["bg_surface"], radius=12, outline_color=THEME["border"])
+        box.add_widget(make_label(
+            "Mostre este código para importar o alfabeto.",
+            height=22, color=THEME["text_secondary"], font_size=11, halign="center"))
+        center = BoxLayout(orientation="vertical", size_hint_y=None,
+                           height=dp(size * cell + 8))
+        center.add_widget(canvas_widget)
+        box.add_widget(center)
+        from ui.components.dialogs import AppPopup
+
+        popup = AppPopup(title=title, content=box, size_hint=(0.85, None),
+                         height=dp(size * cell + 150))
+        close = AppButton(text="Fechar", variant="secondary", height=48, font_size=12)
+        close.bind(on_release=lambda *_: popup.dismiss())
+        box.add_widget(close)
+        popup.open()
+
+    def _open_read_qr_dialog(self):
+        """Lê um QR de um ficheiro de imagem e importa o conteúdo decodificado."""
+        def _on_select(path):
+            from core.qr import decode_qr_from_image_bytes
+
+            try:
+                data = Path(path).read_bytes()
+                text = decode_qr_from_image_bytes(data)
+            except (OSError, RuntimeError, ValueError) as exc:
+                show_info_dialog("Não foi possível ler o QR", str(exc))
+                return
+            self._handle_imported_file_text(text)
+
+        show_file_picker(
+            "Ler QR de Imagem",
+            _on_select,
+            filters=[("Imagem", ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"])],
+        )
+
+    def _toggle_history(self):
+        enabled = not bool(self.app.prefs.get("keep_history"))
+        self.app.set_preference("keep_history", enabled)
+        self.refresh_history()
+        self.app.notify("Histórico ativado" if enabled else "Histórico desativado")
+
+    def _toggle_drafts(self):
+        enabled = not bool(self.app.prefs.get("keep_drafts"))
+        self.app.set_preference("keep_drafts", enabled)
+        if not enabled:
+            self.app.clear_drafts()
+        self.refresh_history()
+        if enabled:
+            self.app.notify("Rascunhos guardados (selados se o cofre estiver cifrado)")
+        else:
+            self.app.notify("Rascunhos desativados e apagados")
+
+    def _clear_drafts(self):
+        self.app.clear_drafts()
+        self.app.notify("Rascunhos limpos")
+
+    def _clear_history(self):
+        self.app.clear_history()
+        self.refresh_history()
+        self.app.notify("Histórico limpo")
+
+    def _reuse_history_entry(self, entry: dict):
+        text = entry.get("text", "")
+        kind = entry.get("kind", "")
+        if kind == "cifrado":
+            self.app.transfer_to_decrypt(text)
+        elif kind == "decifrado":
+            self.app.switch_screen("encrypt")
+            self.app.encrypt_screen.input_field.text = text
+        else:
+            self.app.transfer_to_decrypt(text)
+
+    def refresh_history(self):
+        if not hasattr(self, "history_container"):
+            return
+        enabled = bool(self.app.prefs.get("keep_history"))
+        self.btn_history_toggle.text = tr("Desativar Histórico") if enabled \
+            else tr("Ativar Histórico")
+        self.btn_history_toggle.set_variant("emerald_subtle" if enabled else "secondary")
+        if hasattr(self, "btn_drafts_toggle"):
+            drafts_on = bool(self.app.prefs.get("keep_drafts")) or self.app.drafts_enabled()
+            self.btn_drafts_toggle.text = tr("Não Guardar Rascunhos") if drafts_on \
+                else tr("Guardar Rascunhos")
+            self.btn_drafts_toggle.set_variant(
+                "emerald_subtle" if drafts_on else "secondary")
+        entries = self.app.get_history() if enabled else []
+        self.history_header.text = tr(f"HISTÓRICO ({len(entries)})") if enabled \
+            else tr("HISTÓRICO (desativado)")
+        self.history_container.clear_widgets()
+        if not enabled:
+            self.history_container.add_widget(make_label(
+                "Ative para guardar aqui as mensagens copiadas/enviadas.",
+                height=22, color=THEME["text_secondary"], font_size=11))
+            return
+        if not entries:
+            self.history_container.add_widget(make_label(
+                "Sem entradas ainda.", height=22,
+                color=THEME["text_secondary"], font_size=11))
+            return
+        for entry in entries:
+            row = BoxLayout(orientation="horizontal", spacing=dp(8),
+                            size_hint_y=None, height=dp(48))
+            preview = str(entry.get("text", ""))[:48].replace("\n", " ")
+            stamp = str(entry.get("ts", ""))[:16].replace("T", " ")
+            row.add_widget(make_label(
+                f"{entry.get('kind', '')} · {stamp}\n{preview}",
+                height=48, color=THEME["text_secondary"], font_size=10))
+            use_btn = AppButton(text="Usar", variant="secondary", height=48, font_size=11,
+                                size_hint_x=0.25)
+            use_btn.bind(on_release=lambda *_b, e=dict(entry): self._reuse_history_entry(e))
+            row.add_widget(use_btn)
+            self.history_container.add_widget(row)
 
     def _open_rename_dialog(self, old_name: str):
         def _on_confirm(new_name: str):
@@ -349,7 +720,7 @@ class VaultScreen(Screen):
             "Sobre o KRYPHRASIS",
             f"Versão {__version__}\n"
             "Cifras de substituição e cryptanalysis, 100% locais.\n\n"
-            "Atalhos: Ctrl+1–4 mudam de separador · Ctrl+S guarda já · "
+            "Atalhos: Ctrl+1–5 mudam de separador · Ctrl+S guarda já · "
             "Ctrl+Z anula · Ctrl+Y refaz.\n\n"
             "Licenças: aplicação sob MIT (ver LICENSE). Fonte Symbola "
             "bundled nos termos de assets/fonts/LICENSE-Symbola.txt.",
@@ -363,7 +734,7 @@ class VaultScreen(Screen):
                 sealed = self.app.export_sealed_full_backup(passphrase)
             except (TypeError, ValueError) as exc:
                 return str(exc)
-            self._show_export_dialog("Backup Geral Selado (KRYPH1:)", sealed)
+            self._show_export_dialog("Backup Geral Selado (KRYPH2:)", sealed)
             return None
 
         show_input_dialog(
@@ -373,6 +744,9 @@ class VaultScreen(Screen):
             _confirm,
             confirm_text="Selar e Exportar",
             hint="frase longa e única...",
+            password=True,
+            confirm_password=True,
+            strength=True,
         )
 
     # ----------------- Idioma -----------------
@@ -424,6 +798,7 @@ class VaultScreen(Screen):
                 _confirm,
                 confirm_text="Restaurar",
                 hint="palavra-passe do selo...",
+                password=True,
             )
             return
         try:
@@ -478,6 +853,9 @@ class VaultScreen(Screen):
             _confirm,
             confirm_text="Selar e Exportar",
             hint="frase longa e única...",
+            password=True,
+            confirm_password=True,
+            strength=True,
         )
 
     def _write_export_file(self, path: str, content: str) -> None:
@@ -524,11 +902,12 @@ class VaultScreen(Screen):
                 _confirm,
                 confirm_text="Restaurar",
                 hint="palavra-passe do selo...",
+                password=True,
             )
             return None
 
         show_json_dialog(
-            title="Restaurar Backup Selado (KRYPH1:)",
+            title="Restaurar Backup Selado (KRYPH2:)",
             initial_text="",
             mode="import",
             on_import=_on_import,

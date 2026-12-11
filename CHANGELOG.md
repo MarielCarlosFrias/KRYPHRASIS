@@ -3,6 +3,61 @@
 ## Unreleased
 
 ### Added
+- **QR reading from image files** (`core/qr.py`): decode PNG/JPG QR
+  images with `zxing-cpp`+Pillow (Vault → Ler QR de Imagem, CLI
+  `qr-read`/`qr-make`), feeding the normal import routing. Live camera
+  scanning is formally out of scope (no p4a recipe for the native
+  decoder on Android; generation works everywhere, reading on
+  desktop/CLI, import by file/clipboard on Android).
+- **Persisted Encrypt/Decrypt drafts**: opt-in `keep_drafts`
+  preference (Vault → Guardar Rascunhos) restores both text fields on
+  restart; with a master passphrase active drafts are stored inside
+  the sealed vault envelope automatically and restored on unlock.
+  Clearing a field clears its draft.
+- **Sealed crypto v2 (`KRYPH2:`)**: ChaCha20-Poly1305 AEAD (RFC 8439,
+  pure Python, PBKDF2-HMAC-SHA256 600k) as the default seal format;
+  legacy `KRYPH1:` seals still decrypt. `passphrase_strength()` gives a
+  0–4 heuristic score/label used by the passphrase dialogs.
+- **Masked passphrase dialogs**: `show_input_dialog` gained `password`,
+  `confirm_password` and `strength` options (masked field, show/hide
+  toggle, no stripping of the passphrase). Sealing a message, sealed
+  backups and the master passphrase require confirmation; restoring
+  only asks once, masked.
+- **Encrypted vault at rest (optional)**: a master passphrase
+  (Vault → Palavra-passe Mestra) writes the whole local store as a
+  sealed v3 envelope (`kryphrasis_encrypted_vault`); startup asks to
+  unlock and a locked store is never overwritten. Wrong passphrases
+  leave the envelope untouched.
+- **Alphabet metadata**: created/modified timestamps per alphabet,
+  persisted in the v2 payload and in full backups, shown on Vault
+  cards; snapshot/undo includes them.
+- **Vault management**: card search/filter, duplicate (clone with a
+  unique name), full-mapping preview, and a QR code of the active
+  alphabet (`segno`, rendered with Kivy canvas; oversized content
+  falls back to file/clipboard export).
+- **Classic ciphers tab** (`core/classical.py`): Vigenère and Playfair
+  by keyword (Playfair shows its 5×5 square), with copy/paste and
+  `.txt` open/save. New editor presets: custom Caesar shift (1–25),
+  keyword-derived mixed alphabet, and Affine cipher.
+- **Solver upgrades**: English corpus/model selectable via
+  `language="en"`, deterministic pair-polishing plus random-kick
+  restarts that escape cyclic local optima, `guess_confidence()` /
+  `solve_with_confidence()` (shown per token in Mode B), a cancel
+  button while solving, and known-plaintext guesses
+  (`guesses_from_known_plaintext`).
+- **Headless CLI** (`cli.py`, `kryphrasis` entry point):
+  encrypt/decrypt (mapping file or stored alphabet), caesar, atbash,
+  keyword, affine, vigenere, playfair, seal/open, solve (with
+  `--confidence`), validate, list.
+- **File open/save in Encrypt/Decrypt** (`.txt`) and Android
+  `ACTION_SEND` intake (`intent_filters.xml`, read in `_initial_sync`).
+- **Optional history**: off by default; when enabled, copied/sent
+  messages are kept (cap 20) in Vault → Histórico with reuse/clear.
+- **Appearance preferences**: dark/light theme (`THEME_LIGHT`) and
+  font scale (1.0/1.15/1.3), applied at startup after a restart.
+- **Release**: macOS PyInstaller build added to the desktop matrix.
+- **Version 1.4.0** (`core.__version__`, `pyproject.toml`,
+  `buildozer.spec` kept in sync).
 - **Undo/redo** (Anular/Refazer): snapshot transacional antes de
   edições em rajada e de operações discretas (modelos, aleatório,
   limpar, guardar/carregar/renomear/apagar, importar, restaurar),

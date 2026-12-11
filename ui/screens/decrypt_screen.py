@@ -13,11 +13,11 @@ from kivy.uix.screenmanager import Screen
 from kivy.uix.scrollview import ScrollView
 
 from core.cipher import count_token_frequencies, suggest_frequency_guesses
-from core.i18n import tr
+from core.i18n import get_language, tr
 from core.secure_cipher import decrypt_with_passphrase, is_sealed_token
-from core.solver import solve_substitution
+from core.solver import solve_with_confidence
 from ui.components.buttons import AppButton
-from ui.components.dialogs import AppPopup, show_info_dialog
+from ui.components.dialogs import AppPopup, show_file_picker, show_info_dialog, show_input_dialog
 from ui.components.inputs import AppTextInput
 from ui.theme import (
     SYMBOL_FONT,
@@ -39,6 +39,10 @@ class DecryptScreen(Screen):
         self.app = app_controller
         self.mode = "A"
         self.secure_passphrase = ""
+        self._guess_confidence: dict[str, float] = {}
+        self._secure_generation = 0
+        self._secure_future = None
+        self._secure_event = None
         self._solve_generation = 0
         self._solve_executor: ThreadPoolExecutor | None = None
         self._solve_future = None
@@ -107,7 +111,7 @@ class DecryptScreen(Screen):
         )
         self.cipher_input.bind(text=self._on_cipher_text_change)
         cipher_card.add_widget(self.cipher_input)
-        cipher_actions = GridLayout(cols=2, size_hint_y=None, height=dp(48), spacing=dp(8))
+        cipher_actions = GridLayout(cols=4, size_hint_y=None, height=dp(48), spacing=dp(8))
         self.btn_paste_cipher = AppButton(
             text="Colar", icon_name="paste", variant="secondary", height=48, font_size=12
         )
@@ -116,8 +120,18 @@ class DecryptScreen(Screen):
             text="Limpar", icon_name="eraser", variant="ghost", height=48, font_size=12
         )
         self.btn_clear_cipher.bind(on_release=lambda *_: self.clear_cipher())
+        btn_open_cipher = AppButton(
+            text="Abrir .txt", variant="secondary", height=48, font_size=11
+        )
+        btn_open_cipher.bind(on_release=lambda *_: self.open_cipher_file())
+        btn_save_cipher = AppButton(
+            text="Guardar .txt", variant="secondary", height=48, font_size=11
+        )
+        btn_save_cipher.bind(on_release=lambda *_: self.save_cipher_file())
         cipher_actions.add_widget(self.btn_paste_cipher)
         cipher_actions.add_widget(self.btn_clear_cipher)
+        cipher_actions.add_widget(btn_open_cipher)
+        cipher_actions.add_widget(btn_save_cipher)
         cipher_card.add_widget(cipher_actions)
         self.body.add_widget(cipher_card)
 
@@ -174,6 +188,10 @@ class DecryptScreen(Screen):
     def cancel_pending(self, *, invalidate_solve: bool = True):
         self._cancel_guess_refresh()
         self._cancel_decrypt()
+        self._secure_generation += 1
+        if self._secure_event is not None:
+            self._secure_event.cancel()
+            self._secure_event = None
         if not invalidate_solve:
             return
         # Um resultado assíncrono antigo nunca se aplica depois disto: a
@@ -266,7 +284,7 @@ class DecryptScreen(Screen):
             self.mode_config_box.height = dp(48)
             passphrase_input = AppTextInput(
                 text=self.secure_passphrase,
-                hint="Palavra-passe do selo (KRYPH1:)...",
+                hint="Palavra-passe do selo (KRYPH2:)...",
                 multiline=False, height=48, font_size=13, password=True,
             )
 
@@ -310,6 +328,7 @@ class DecryptScreen(Screen):
 
     def _on_cipher_text_change(self, _instance, value: str):
         self.app.decrypt_source_text = value
+        self.app.set_draft("decrypt", value)
         if self._maybe_select_secure_mode(value):
             self.update_mode_ui()
         self._update_token_count()
@@ -370,6 +389,12 @@ class DecryptScreen(Screen):
         guess_actions.add_widget(btn_clear_guesses)
         self.guesses_container.add_widget(guess_actions)
 
+        btn_known = AppButton(
+            text="Usar Texto Conhecido", variant="secondary", height=48, font_size=11,
+        )
+        btn_known.bind(on_release=lambda *_: self.ask_known_plaintext())
+        self.guesses_container.add_widget(btn_known)
+
         self.btn_solve_guesses = AppButton(
             text="Resolver Automaticamente", icon_name="sparkles",
             variant="primary", height=48, font_size=11,
@@ -402,8 +427,10 @@ class DecryptScreen(Screen):
         for token, count in page_tokens:
             row = BoxLayout(size_hint_y=None, height=dp(52), spacing=dp(8), padding=[dp(8), dp(2)])
             apply_surface(row, THEME["bg_elevated"], radius=6, outline_color=THEME["border"])
+            confidence = self._guess_confidence.get(token)
+            confidence_text = f" · {round(confidence * 100)}%" if confidence is not None else ""
             lbl = Label(
-                text=f"{token} ({count}x) =",
+                text=f"{token} ({count}x){confidence_text} =",
                 font_name=SYMBOL_FONT,
                 size_hint_x=0.52, color=THEME["text_primary"], bold=True,
                 font_size=dp(12), halign="left", shorten=True,
@@ -452,14 +479,60 @@ class DecryptScreen(Screen):
             )
         return self._solve_executor
 
+    def cancel_solve(self):
+        """Cancela a resolução em curso (o botão passa a cancelar)."""
+        self._solve_generation += 1
+        if self._solve_event is not None:
+            self._solve_event.cancel()
+            self._solve_event = None
+        if self._solve_executor is not None:
+            self._solve_executor.shutdown(wait=False)
+            self._solve_executor = None
+        self._solve_future = None
+        if getattr(self, "btn_solve_guesses", None) is not None:
+            self.btn_solve_guesses.disabled = False
+            self.btn_solve_guesses.text = tr("Resolver Automaticamente")
+        self.app.notify("Resolução cancelada")
+
+    def ask_known_plaintext(self):
+        """Deriva palpites de um texto em claro alinhado token a token."""
+        def _confirm(plaintext: str):
+            try:
+                derived = self.app.guesses_from_known_plaintext(plaintext)
+            except ValueError as exc:
+                return str(exc)
+            if not derived:
+                return "Não foi possível derivar palpites desse texto."
+            merged = {**self.app.guesses, **derived}
+            self.app.set_guesses(merged)
+            self.guesses = dict(self.app.guesses)
+            self._guess_confidence = {}
+            self._rebuild_guess_fields()
+            self.decrypt_now()
+            self.app.notify("Palpites derivados do texto conhecido")
+            return None
+
+        show_input_dialog(
+            "Texto Conhecido",
+            "Texto em claro com o mesmo número de tokens:",
+            "",
+            _confirm,
+            confirm_text="Derivar Palpites",
+            hint="ex.: A CIDADE ACORDOU CEDO...",
+        )
+
     def solve_automatically(self):
         """Resolve em segundo plano, sem bloquear a interface.
 
         Devolve o Future (ou None se não havia texto). O resultado só é
         aplicado se o texto cifrado não tiver mudado entretanto; nesses
         casos é descartado silenciosamente (o utilizador já seguiu em
-        frente) em vez de sobrescrever palpites novos.
+        frente) em vez de sobrescrever palpites novos. Premir de novo,
+        com uma resolução em curso, cancela-a.
         """
+        if self._solve_future is not None and not self._solve_future.done():
+            self.cancel_solve()
+            return None
         text = self.cipher_input.text
         if not count_token_frequencies(text):
             self.app.notify("Cole um texto cifrado antes de resolver", error=True)
@@ -467,11 +540,12 @@ class DecryptScreen(Screen):
         self._solve_generation += 1
         generation = self._solve_generation
         guesses_snapshot = dict(self.app.guesses)
+        language = get_language()
         if getattr(self, "btn_solve_guesses", None) is not None:
-            self.btn_solve_guesses.disabled = True
             self.btn_solve_guesses.text = tr("A resolver...")
+            self.app.notify("Resolução iniciada; tocar novamente cancela")
         future = self._solve_executor_or_create().submit(
-            solve_substitution, text, guesses_snapshot
+            solve_with_confidence, text, guesses_snapshot, 20240817, language
         )
         self._solve_future = future
 
@@ -500,10 +574,15 @@ class DecryptScreen(Screen):
             self.app.notify("Os palpites mudaram durante a resolução; resultado ignorado")
             return
         try:
-            solved = future.result()
+            outcome = future.result()
         except Exception as exc:  # o solvedor falhou: nunca fingir sucesso
             self.app.notify(f"Não foi possível resolver: {exc}", error=True)
             return
+        if isinstance(outcome, tuple) and len(outcome) == 2:
+            solved, confidence = outcome
+            self._guess_confidence = dict(confidence)
+        else:  # compatibilidade com futuros antigos (só o mapa)
+            solved = outcome
         self._apply_solved_guesses(solved)
 
     def _apply_solved_guesses(self, solved: dict[str, str]):
@@ -601,7 +680,7 @@ class DecryptScreen(Screen):
             if self.decrypted_output.text:
                 self.decrypted_output.text = ""
             self.decrypt_error_label.text = tr(
-                "O Modo C abre mensagens seladas (KRYPH1:) criadas em "
+                "O Modo C abre mensagens seladas (KRYPH2:) criadas em "
                 "Cifrar → Selar com Palavra-passe."
             )
             self._remember_decryption_state()
@@ -614,18 +693,48 @@ class DecryptScreen(Screen):
             )
             self._remember_decryption_state()
             return
+        # PBKDF2 com 600k iterações na thread da UI congelava o ecrã a cada
+        # tecla: derivar a chave em segundo plano, com guarda de geração.
+        self._secure_generation += 1
+        generation = self._secure_generation
+        passphrase = self.secure_passphrase
+        source_text = text
+        executor = self._solve_executor_or_create()
+        future = executor.submit(decrypt_with_passphrase, source_text, passphrase)
+        self._secure_future = future
+
+        def _done(completed, _generation=generation):
+            if self._secure_event is not None:
+                self._secure_event.cancel()
+            self._secure_event = Clock.schedule_once(
+                lambda _dt: self._finish_secure(completed, _generation), 0)
+
+        future.add_done_callback(_done)
+
+    def _finish_secure(self, future, generation: int):
+        self._secure_event = None
+        if generation != self._secure_generation:
+            return  # digitação mais recente já encomendou outra abertura
         try:
-            result = decrypt_with_passphrase(text, self.secure_passphrase)
+            result = future.result()
         except ValueError as exc:
             if self.decrypted_output.text:
                 self.decrypted_output.text = ""
             self.decrypt_error_label.text = tr(str(exc))
             self._remember_decryption_state()
             return
+        except Exception as exc:  # nunca fingir sucesso nem rebentar a UI
+            if self.decrypted_output.text:
+                self.decrypted_output.text = ""
+            self.decrypt_error_label.text = tr(f"Não foi possível resolver: {exc}")
+            self._remember_decryption_state()
+            return
         if self.decrypted_output.text != result:
             self.decrypted_output.text = result
         self.decrypt_error_label.text = ""
         self._remember_decryption_state()
+        if result:
+            self.app.record_history("decifrado", result)
 
     def set_cipher_text(self, text: str):
         if self.cipher_input.text != text:
@@ -648,6 +757,39 @@ class DecryptScreen(Screen):
     def clear_cipher(self):
         self.set_cipher_text("")
 
+    def open_cipher_file(self):
+        def _on_select(path):
+            try:
+                from pathlib import Path as _Path
+
+                self.set_cipher_text(_Path(path).read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError) as exc:
+                show_info_dialog("Não foi possível ler o ficheiro", str(exc))
+                return
+            self.app.notify("Texto cifrado carregado do ficheiro")
+
+        show_file_picker("Abrir Texto Cifrado", _on_select,
+                         filters=[("Texto", ["*.txt"])])
+
+    def save_cipher_file(self):
+        content = self.cipher_input.text.strip()
+        if not content:
+            self.app.notify("Não há texto cifrado para guardar", error=True)
+            return
+
+        def _on_select(path):
+            try:
+                from pathlib import Path as _Path
+
+                _Path(path).write_text(content, encoding="utf-8")
+            except OSError as exc:
+                show_info_dialog("Não foi possível guardar o ficheiro", str(exc))
+                return
+            self.app.notify("Texto cifrado guardado em ficheiro")
+
+        show_file_picker("Guardar Texto Cifrado", _on_select, save_mode=True,
+                         default_filename="kryphrasis_cifrado.txt")
+
     def copy_decrypted(self):
         self.decrypt_now()
         text = self.decrypted_output.text
@@ -656,6 +798,7 @@ class DecryptScreen(Screen):
             return
         try:
             Clipboard.copy(text)
+            self.app.record_history("decifrado", text)
             self.app.notify("Mensagem decifrada copiada")
         except Exception as exc:
             show_info_dialog("Erro", f"Não foi possível aceder à área de transferência: {exc}")

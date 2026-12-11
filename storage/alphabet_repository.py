@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from core.cipher import generate_identity_mapping
+from core.secure_cipher import decrypt_with_passphrase, encrypt_with_passphrase
 from core.validator import contains_surrogate, inspect_mapping
 
 Alphabets = dict[str, dict[str, str]]
@@ -20,6 +21,12 @@ Preferences = dict[str, object]
 BACKUP_TYPE = "kryphrasis_full_backup"
 LEGACY_BACKUP_TYPE = "secretspeaks_full_backup"
 ACCEPTED_BACKUP_TYPES = frozenset({BACKUP_TYPE, LEGACY_BACKUP_TYPE})
+
+# Envelope do cofre cifrado em repouso (v3): o ficheiro guarda apenas um
+# selo KRYPH2 do snapshot v2 completo. Sem a palavra-passe mestra, load()
+# devolve a coleção vazia e marca needs_passphrase (nunca sobrescreve).
+ENCRYPTED_VAULT_TYPE = "kryphrasis_encrypted_vault"
+ENCRYPTED_VAULT_VERSION = 3
 
 
 def _reject_duplicate_json_keys(pairs):
@@ -55,6 +62,9 @@ class AlphabetRepository:
         self.file_path = Path(file_path)
         self.saved_guesses: Guesses = {}
         self.saved_prefs: Preferences = {}
+        self.saved_metadata: dict[str, dict[str, str]] = {}
+        self.needs_passphrase: bool = False
+        self._vault_passphrase: str | None = None
         self.last_load_error: str | None = None
         self._read_only_reason: str | None = None
         self._signature_known = False
@@ -174,13 +184,113 @@ class AlphabetRepository:
                 clean[name] = values
         return clean
 
+    @staticmethod
+    def _clean_metadata(raw_metadata, saved: Alphabets) -> dict[str, dict[str, str]]:
+        """Metadados {nome: {created, modified}} tolerantes e só de strings."""
+        clean: dict[str, dict[str, str]] = {}
+        if not isinstance(raw_metadata, dict):
+            return clean
+        for raw_name, raw_entry in raw_metadata.items():
+            if not isinstance(raw_name, str):
+                continue
+            name = raw_name.strip()
+            if name not in saved or not isinstance(raw_entry, dict):
+                continue
+            entry = {}
+            for field in ("created", "modified"):
+                value = raw_entry.get(field)
+                if isinstance(value, str) and value and AlphabetRepository._valid_unicode(value):
+                    entry[field] = value
+            if entry:
+                clean[name] = entry
+        return clean
+
+    def _encrypted_envelope(self) -> dict | None:
+        """Envelope v3 se o ficheiro atual for um cofre cifrado, senão None."""
+        try:
+            payload = _parse_json(self.file_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            return None
+        if isinstance(payload, dict) and payload.get("type") == ENCRYPTED_VAULT_TYPE:
+            return payload
+        return None
+
+    @property
+    def is_encrypted(self) -> bool:
+        """True se o cofre em disco está cifrado com palavra-passe mestra."""
+        return self.needs_passphrase or self._vault_passphrase is not None
+
+    def enable_encryption(self, passphrase: str) -> None:
+        """Liga a cifragem em repouso: save() passa a gravar o envelope v3"""
+        if not passphrase:
+            raise ValueError("A palavra-passe mestra não pode estar vazia.")
+        self._vault_passphrase = passphrase
+
+    def disable_encryption(self) -> None:
+        """Desliga a cifragem em repouso (o próximo save() grava em claro)."""
+        self._vault_passphrase = None
+
+    def unlock(self, passphrase: str) -> tuple[Alphabets, str]:
+        """Abre um cofre v3, carrega o snapshot e volta a selar em disco.
+
+        O texto claro só existe em memória e no instante da troca
+        temporária de ficheiro; qualquer falha repõe o envelope original.
+        """
+        envelope = self._encrypted_envelope()
+        if envelope is None:
+            raise ValueError("O ficheiro local não é um cofre cifrado.")
+        token = envelope.get("payload")
+        if not isinstance(token, str) or not token:
+            raise ValueError("O cofre cifrado está corrompido.")
+        plaintext = decrypt_with_passphrase(token, passphrase)  # ValueError se errada
+        inner = _parse_json(plaintext)  # valida antes de tocar no disco
+        if not isinstance(inner, dict):
+            raise ValueError("O cofre cifrado está corrompido.")
+        original = self.file_path.read_bytes()
+        try:
+            self.file_path.write_bytes(plaintext.encode("utf-8"))
+            self._vault_passphrase = passphrase
+            self.needs_passphrase = False
+            self._read_only_reason = None
+            saved, active = self.load()
+            self.save(saved, active, dict(self.saved_guesses), dict(self.saved_prefs),
+                        allow_unsupported=True)
+            result = (saved, active)
+        except Exception:
+            self._vault_passphrase = None
+            self.file_path.write_bytes(original)
+            self._disk_signature = self._digest(original)
+            self._signature_known = True
+            self.needs_passphrase = True
+            self._read_only_reason = (
+                "O cofre cifrado continua bloqueado; desbloqueie com a palavra-passe mestra."
+            )
+            raise
+        return result
+
     def load(self) -> tuple[Alphabets, str]:
         """Carrega v1/v2, preserva rascunhos e nunca rebaixa versões futuras."""
         saved: Alphabets = {}
         self.saved_guesses = {}
         self.saved_prefs = {}
+        self.saved_metadata = {}
+        self.needs_passphrase = False
         self.last_load_error = None
         self._read_only_reason = None
+        # Cofre cifrado em repouso: sem palavra-passe não há snapshot legível.
+        if self._vault_passphrase is None and self._encrypted_envelope() is not None:
+            self.needs_passphrase = True
+            self._read_only_reason = (
+                "O cofre local está cifrado com uma palavra-passe mestra; "
+                "desbloqueie-o para ver e guardar alfabetos."
+            )
+            self.last_load_error = self._read_only_reason
+            try:
+                self._disk_signature = self._digest(self.file_path.read_bytes())
+                self._signature_known = True
+            except OSError:
+                self._signature_known = False
+            return {"Cifra inicial": generate_identity_mapping()}, "Cifra inicial"
         active_name = "Cifra inicial"
         issues: list[str] = []
 
@@ -261,6 +371,7 @@ class AlphabetRepository:
                     payload.get("guesses"), saved, issues=issues
                 )
                 self.saved_prefs = self._clean_prefs(payload.get("prefs"))
+                self.saved_metadata = self._clean_metadata(payload.get("metadata"), saved)
             except (UnicodeDecodeError, ValueError, TypeError, json.JSONDecodeError) as exc:
                 saved = {}
                 self.saved_guesses = {}
@@ -353,6 +464,7 @@ class AlphabetRepository:
         guesses: Guesses | None = None,
         prefs: Preferences | None = None,
         allow_unsupported: bool = False,
+        metadata: dict[str, dict[str, str]] | None = None,
     ) -> None:
         """Grava um snapshot; só restauração explícita pode substituir versão futura."""
         if self._read_only_reason and not allow_unsupported:
@@ -363,17 +475,32 @@ class AlphabetRepository:
         self._validate_snapshot_for_save(saved, raw_guesses)
         raw_prefs = {} if prefs is None else prefs
 
+        raw_metadata = (self.saved_metadata if metadata is None else metadata)
+        clean_metadata = self._clean_metadata(raw_metadata, saved)
         payload = {
             "version": 2,
             "active": active_name,
             "alphabets": saved,
             "guesses": raw_guesses,
             "prefs": raw_prefs,
+            "metadata": clean_metadata,
         }
         try:
-            data = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            inner_text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+            if self._vault_passphrase:
+                # Cofre cifrado em repouso: o ficheiro só guarda o envelope.
+                sealed = encrypt_with_passphrase(inner_text, self._vault_passphrase)
+                envelope = {
+                    "type": ENCRYPTED_VAULT_TYPE,
+                    "version": ENCRYPTED_VAULT_VERSION,
+                    "payload": sealed,
+                }
+                data = (json.dumps(envelope, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            else:
+                data = inner_text.encode("utf-8")
         except (UnicodeEncodeError, TypeError, ValueError) as exc:
             raise ValueError(f"Os dados contêm valores que não podem ser gravados: {exc}") from exc
+        self.saved_metadata = clean_metadata
 
         temp_name = None
         try:
@@ -489,17 +616,21 @@ class AlphabetRepository:
         saved: Alphabets,
         active_name: str,
         guesses: Guesses | None = None,
+        metadata: dict[str, dict[str, str]] | None = None,
     ) -> str:
         """Exporta a coleção inteira, incluindo rascunhos ainda inválidos."""
         if not saved or active_name not in saved:
             raise ValueError("Não há uma coleção válida para exportar.")
-        text = AlphabetRepository._json_text({
+        payload: dict = {
             "type": BACKUP_TYPE,
             "version": 2,
             "active": active_name,
             "alphabets": saved,
             "guesses": {} if guesses is None else guesses,
-        })
+        }
+        if metadata:
+            payload["metadata"] = AlphabetRepository._clean_metadata(metadata, saved)
+        text = AlphabetRepository._json_text(payload)
         # Nunca emitir um backup que o próprio importador rejeitaria (por
         # exemplo, palpites órfãos ou nomes normalizados em colisão).
         AlphabetRepository.import_full_backup_data(text)
@@ -552,6 +683,14 @@ class AlphabetRepository:
         )
         clean_guesses = cls._clean_guesses(payload.get("guesses"), clean_saved, strict=True)
         return clean_saved, active_name, clean_guesses
+
+    @classmethod
+    def import_backup_metadata(cls, raw_json: str) -> dict[str, dict[str, str]]:
+        """Metadados de um backup (vazio se o backup não os trouxer)."""
+        saved, _active, _guesses = cls.import_full_backup_data(raw_json)
+        payload = _parse_json(raw_json.strip())
+        return cls._clean_metadata(payload.get("metadata") if isinstance(payload, dict) else None,
+                                   saved)
 
     @classmethod
     def import_full_backup(cls, raw_json: str) -> tuple[Alphabets, str]:

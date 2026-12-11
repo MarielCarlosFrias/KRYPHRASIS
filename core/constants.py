@@ -41,8 +41,9 @@ SECURITY_NOTICE = (
     "em claro no ficheiro local e caracteres sem mapeamento saem como "
     "escapes ␟XX reversíveis sem chave. Para segredos reais use o modo "
     "selado com palavra-passe (Cifrar → Selar com Palavra-passe, Modo C "
-    "em Decifrar): cifragem autenticada PBKDF2/HMAC da biblioteca "
-    "padrão, cuja segurança depende só da força da palavra-passe — "
+    "em Decifrar): cifragem autenticada ChaCha20-Poly1305 (KRYPH2; selos "
+    "KRYPH1 antigos continuam a abrir) com PBKDF2 da biblioteca padrão, "
+    "cuja segurança depende só da força da palavra-passe — "
     "escolha uma frase longa e única, guarde-a separada da mensagem e "
     "nunca a reutilize noutros serviços."
 )

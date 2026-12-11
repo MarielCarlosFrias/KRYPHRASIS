@@ -5,7 +5,7 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 
 from core.i18n import tr
-from ui.theme import SYMBOL_FONT, THEME, apply_surface
+from ui.theme import SYMBOL_FONT, THEME, apply_surface, get_font_scale
 
 
 class AppTextInput(TextInput):
@@ -25,6 +25,9 @@ class AppTextInput(TextInput):
         kwargs.setdefault("height", dp(height))
         kwargs.setdefault("padding", [dp(12), dp(10)])
         kwargs.setdefault("font_size", dp(14))
+        # Escala de fonte da preferência (1.0/1.15/1.3), se configurada.
+        if get_font_scale() != 1.0:
+            kwargs["font_size"] = kwargs["font_size"] * get_font_scale()
         kwargs.setdefault("font_name", SYMBOL_FONT)
         kwargs.setdefault("background_normal", "")
         kwargs.setdefault("background_active", "")

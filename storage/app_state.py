@@ -7,6 +7,7 @@ propõem nomes únicos.
 """
 
 import json
+from datetime import datetime, timezone
 
 from storage.alphabet_repository import ACCEPTED_BACKUP_TYPES
 
@@ -39,7 +40,8 @@ def build_snapshot(*, saved_alphabets: dict[str, dict[str, str]],
                    saved_guesses: dict[str, dict[str, str]],
                    active: str, mapping: dict[str, str],
                    guesses: dict[str, str], prefs: dict[str, object],
-                   dirty: bool, revision: int) -> dict[str, object]:
+                   dirty: bool, revision: int,
+                   metadata: dict[str, dict[str, str]] | None = None) -> dict[str, object]:
     """Fotografia completa do estado, para rollback em caso de falha."""
     return {
         "saved_alphabets": copy_collection(saved_alphabets),
@@ -50,7 +52,53 @@ def build_snapshot(*, saved_alphabets: dict[str, dict[str, str]],
         "prefs": dict(prefs),
         "dirty": dirty,
         "revision": revision,
+        "metadata": {name: dict(entry) for name, entry in (metadata or {}).items()},
     }
+
+
+SHARE_TEXT_EXTRA = "android.intent.extra.TEXT"
+
+
+def shared_text_from_intent(intent) -> str:
+    """Extrai o texto de um intent ACTION_SEND (ou "" se não houver).
+
+    Aceita o objeto Java via pyjnius (`getStringExtra`) ou qualquer objeto
+    com esse método — o que permite testar a lógica sem dispositivo.
+    Nunca levanta: intent ausente/sem extra é apenas "nada partilhado".
+    """
+    if intent is None:
+        return ""
+    getter = getattr(intent, "getStringExtra", None)
+    if not callable(getter):
+        return ""
+    try:
+        value = getter(SHARE_TEXT_EXTRA)
+    except Exception:
+        return ""
+    return str(value) if value else ""
+
+
+def now_iso() -> str:
+    """Instante atual UTC em ISO-8601 (segundos), para metadados."""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def touch_metadata(metadata: dict[str, dict[str, str]], name: str) -> None:
+    """Marca `name` como modificado agora (cria o registo se faltar)."""
+    entry = dict(metadata.get(name, {}))
+    entry.setdefault("created", now_iso())
+    entry["modified"] = now_iso()
+    metadata[name] = entry
+
+
+MAX_HISTORY_ENTRIES = 20
+
+
+def append_history(history: list[dict], kind: str, text: str,
+                   alphabet: str = "") -> list[dict]:
+    """Acrescenta uma entrada ao histórico (mais recente primeiro, teto fixo)."""
+    entry = {"kind": kind, "text": text, "alphabet": alphabet, "ts": now_iso()}
+    return [entry, *history][:MAX_HISTORY_ENTRIES]
 
 
 def validate_alphabet_name(name: str) -> str | None:

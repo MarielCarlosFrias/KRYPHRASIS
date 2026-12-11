@@ -176,7 +176,7 @@ class EditorScreen(Screen):
             title="Modelos de Cifra Clássicos",
             content=box,
             size_hint=(0.82, None),
-            height=dp(330),
+            height=dp(470),
         )
 
         presets = [
@@ -184,6 +184,9 @@ class EditorScreen(Screen):
             ("Cifra de César (+3)", "Desloca letras em 3 posições (A -> D)", lambda: self.app.apply_caesar_alphabet(3)),
             ("ROT-13 (+13)", "Deslocamento simétrico de 13 posições", lambda: self.app.apply_caesar_alphabet(13)),
             ("Atbash (A <-> Z)", "Espelhamento completo do alfabeto", self.app.apply_atbash_alphabet),
+            ("César personalizado…", "Escolhe o deslocamento (1–25)", lambda: self._ask_caesar_shift()),
+            ("Palavra-chave…", "Alfabeto misto derivado de uma palavra", lambda: self._ask_keyword()),
+            ("Cifra afim…", "Escolhe a e b (c = a·x + b)", lambda: self._ask_affine()),
         ]
 
         for label, _desc, fn in presets:
@@ -200,6 +203,60 @@ class EditorScreen(Screen):
         close_btn.bind(on_release=lambda *_: popup.dismiss())
         box.add_widget(close_btn)
         popup.open()
+
+    def _ask_caesar_shift(self):
+        def _confirm(value: str):
+            try:
+                shift = int(value)
+            except (TypeError, ValueError):
+                return "Escreva um número inteiro entre 1 e 25."
+            if not 1 <= shift <= 25:
+                return "O deslocamento tem de estar entre 1 e 25."
+            self.app.apply_caesar_alphabet(shift)
+            return None
+
+        show_input_dialog(
+            title="César Personalizado",
+            prompt="Deslocamento (1–25):",
+            default_text="",
+            on_confirm=_confirm,
+            confirm_text="Aplicar",
+        )
+
+    def _ask_keyword(self):
+        def _confirm(value: str):
+            if not any(c.isalpha() for c in value):
+                return "A palavra-chave precisa de pelo menos uma letra."
+            self.app.apply_keyword_alphabet(value)
+            return None
+
+        show_input_dialog(
+            title="Alfabeto por Palavra-chave",
+            prompt="Palavra-chave:",
+            default_text="",
+            on_confirm=_confirm,
+            confirm_text="Aplicar",
+        )
+
+    def _ask_affine(self):
+        def _confirm(value: str):
+            parts = value.replace(",", " ").split()
+            if len(parts) != 2:
+                return "Escreva dois números: a e b (ex.: 5 8)."
+            try:
+                a_value, b_value = int(parts[0]), int(parts[1])
+            except ValueError:
+                return "Escreva dois números inteiros: a e b (ex.: 5 8)."
+            self.app.apply_affine_alphabet(a_value, b_value)
+            return None
+
+        show_input_dialog(
+            title="Cifra Afim",
+            prompt="Valores a e b (ex.: 5 8):",
+            default_text="",
+            on_confirm=_confirm,
+            confirm_text="Aplicar",
+        )
 
     @staticmethod
     def _confirm_mapping_action(title, message, action, confirm_text, is_danger=False):

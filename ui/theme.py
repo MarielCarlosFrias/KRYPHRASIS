@@ -36,6 +36,57 @@ THEME = {
     "crimson_border": (0.937, 0.267, 0.267, 0.45),  # Borda de alerta
 }
 
+THEME_DARK = dict(THEME)
+
+# Tema claro com os mesmos papéis semânticos (preferência `theme`: dark/light,
+# aplicada no arranque porque os ecrãs leem THEME uma única vez ao construir).
+THEME_LIGHT = {
+    "bg_window": (0.95, 0.96, 0.98, 1.0),
+    "bg_surface": (1.0, 1.0, 1.0, 1.0),
+    "bg_elevated": (0.92, 0.94, 0.97, 1.0),
+    "bg_input": (0.97, 0.98, 0.99, 1.0),
+    "border": (0.80, 0.84, 0.89, 1.0),
+    "border_focus": (0.02, 0.55, 0.38, 0.9),
+    "text_primary": (0.05, 0.08, 0.12, 1.0),
+    "text_secondary": (0.35, 0.40, 0.47, 1.0),
+    "text_dark": (0.04, 0.06, 0.08, 1.0),
+    "emerald": (0.02, 0.55, 0.38, 1.0),
+    "emerald_dark": (0.02, 0.45, 0.31, 1.0),
+    "emerald_subtle": (0.02, 0.55, 0.38, 0.12),
+    "emerald_border": (0.02, 0.55, 0.38, 0.55),
+    "indigo": (0.25, 0.27, 0.85, 1.0),
+    "indigo_subtle": (0.25, 0.27, 0.85, 0.12),
+    "indigo_button": (0.22, 0.20, 0.80, 1.0),
+    "danger_button": (0.72, 0.10, 0.10, 1.0),
+    "amber": (0.80, 0.48, 0.03, 1.0),
+    "amber_subtle": (0.80, 0.48, 0.03, 0.12),
+    "crimson": (0.78, 0.12, 0.16, 1.0),
+    "crimson_subtle": (0.78, 0.12, 0.16, 0.10),
+    "crimson_border": (0.78, 0.12, 0.16, 0.45),
+}
+
+_FONT_SCALE = 1.0
+
+
+def set_theme(name: str | None) -> str:
+    """Aplica o tema (dark/light) mutando THEME; devolve o nome aplicado."""
+    target = THEME_LIGHT if name == "light" else THEME_DARK
+    THEME.clear()
+    THEME.update(target)
+    return "light" if name == "light" else "dark"
+
+
+def set_font_scale(scale: float) -> float:
+    """Escala global de fontes (1.0/1.15/1.3), aplicada nos construtores."""
+    global _FONT_SCALE
+    _FONT_SCALE = min(1.5, max(0.85, float(scale)))
+    return _FONT_SCALE
+
+
+def get_font_scale() -> float:
+    return _FONT_SCALE
+
+
 # Roboto não contém vários símbolos criptográficos nem os marcadores U+241E/U+241F.
 # A fonte Symbola é redistribuída com a respetiva licença em assets/fonts.
 SYMBOL_FONT = "KryphrasisSymbols"
@@ -101,7 +152,7 @@ def make_label(
     lbl = Label(
         text=tr(text),
         color=color or THEME["text_secondary"],
-        font_size=dp(font_size),
+        font_size=dp(font_size * _FONT_SCALE),
         bold=bold,
         halign=halign,
         valign="middle",
@@ -123,7 +174,7 @@ def make_wrapping_label(
     lbl = Label(
         text=tr(text),
         color=color or THEME["text_secondary"],
-        font_size=dp(font_size),
+        font_size=dp(font_size * _FONT_SCALE),
         halign=halign,
         valign="top",
         size_hint_y=None,

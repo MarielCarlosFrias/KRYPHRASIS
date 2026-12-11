@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Filtro para receber texto partilhado (ACTION_SEND, text/plain):
+     o main.py lê android.intent.extra.TEXT e abre-o em Decifrar. -->
+<intent-filter xmlns:android="http://schemas.android.com/apk/res/android">
+    <action android:name="android.intent.action.SEND" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <data android:mimeType="text/plain" />
+</intent-filter>

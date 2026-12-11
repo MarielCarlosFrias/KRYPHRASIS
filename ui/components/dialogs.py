@@ -285,15 +285,58 @@ def show_input_dialog(
     on_confirm: Callable[[str], str | None],
     confirm_text: str = "Salvar",
     hint: str = "Escreva aqui...",
+    *,
+    password: bool = False,
+    confirm_password: bool = False,
+    strength: bool = False,
 ) -> ModalView:
-    """Exibe um diálogo modal para entrada de texto com validação inline."""
-    modal, card = _create_modal(title, width_ratio=0.82, height=255)
+    """Diálogo modal de entrada com validação inline.
+
+    Com `password=True` o campo fica mascarado (com botão mostrar/ocultar)
+    e o valor **não** é aparado — espaços à volta podem fazer parte da
+    frase. `confirm_password=True` pede a frase duas vezes (evita selar
+    com um typo irreversível) e `strength=True` mostra a força estimada.
+    """
+    modal, card = _create_modal(
+        title, width_ratio=0.82, height=255 + (44 if confirm_password else 0) + (22 if strength else 0))
 
     if prompt:
         card.add_widget(make_label(prompt, height=22, color=THEME["text_secondary"], font_size=12))
 
-    text_field = AppTextInput(text=default_text, hint=hint, multiline=False, height=42)
-    card.add_widget(text_field)
+    row = BoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(42))
+    text_field = AppTextInput(text=default_text, hint=hint, multiline=False, height=42,
+                              password=password)
+    row.add_widget(text_field)
+    if password:
+        toggle = AppButton(text="Mostrar", variant="ghost", height=42, font_size=11,
+                           size_hint_x=0.28)
+
+        def _toggle(_btn, _field=text_field, _button=toggle):
+            _field.password = not _field.password
+            _button.text = "Mostrar" if _field.password else "Ocultar"
+
+        toggle.bind(on_release=_toggle)
+        row.add_widget(toggle)
+    card.add_widget(row)
+
+    confirm_field = None
+    if confirm_password:
+        confirm_field = AppTextInput(text="", hint="Repita a palavra-passe",
+                                     multiline=False, height=42, password=True)
+        card.add_widget(confirm_field)
+
+    strength_label = None
+    if strength:
+        from core.secure_cipher import passphrase_strength
+
+        strength_label = make_label("", height=20, color=THEME["text_secondary"], font_size=11)
+
+        def _on_strength(_inst, value):
+            _score, label = passphrase_strength(value)
+            strength_label.text = tr(f"Força: {label}")
+
+        text_field.bind(text=_on_strength)
+        card.add_widget(strength_label)
 
     error_label = make_label("", height=20, color=THEME["crimson"], font_size=11)
     card.add_widget(error_label)
@@ -305,7 +348,11 @@ def show_input_dialog(
     cancel_btn.bind(on_release=lambda *_: modal.dismiss())
 
     def _submit(*_):
-        val = text_field.text.strip()
+        val = text_field.text if password else text_field.text.strip()
+        if confirm_field is not None and confirm_field.text != val:
+            error_label.text = tr("As palavras-passe não coincidem.")
+            confirm_field.set_error_state(True)
+            return
         err = on_confirm(val)
         if err:
             error_label.text = tr(str(err))
@@ -314,6 +361,8 @@ def show_input_dialog(
         modal.dismiss()
 
     text_field.bind(on_text_validate=_submit)
+    if confirm_field is not None:
+        confirm_field.bind(on_text_validate=_submit)
     confirm_btn.bind(on_release=_submit)
     actions.add_widget(cancel_btn)
     actions.add_widget(confirm_btn)

@@ -1,1 +1,6 @@
 Kivy==2.3.1
+segno>=1.6
+# Leitura de QR a partir de imagem (desktop/CLI; fora do build Android,
+# onde a leitura se faz por ficheiro/clipboard — ver core/qr.py).
+zxing-cpp>=2.2
+Pillow>=10

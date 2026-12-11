@@ -555,3 +555,89 @@ def generate_atbash_mapping(chars: list[str] | None = None) -> dict[str, str]:
         return char
 
     return _assign_unique_tokens(target_chars, _mirror_char)
+
+
+def generate_keyword_mapping(keyword: str, chars: list[str] | None = None) -> dict[str, str]:
+    """Alfabeto misto derivado de uma palavra-chave (cifra clássica).
+
+    A palavra-chave (sem acentos, só letras, duplicados removidos) abre o
+    alfabeto cifrado, seguido das restantes letras A-Z por ordem; dígitos
+    mantêm o seu lugar e os restantes caracteres usam o token seguro
+    habitual, de modo que o resultado passa sempre em `inspect_mapping`.
+    """
+    target_chars = _clean_source_chars(chars)
+    letters = string.ascii_uppercase
+    key_letters: list[str] = []
+    for char in strip_accents(keyword or "").upper():
+        if char in letters and char not in key_letters:
+            key_letters.append(char)
+    if not key_letters:
+        raise ValueError("A palavra-chave precisa de pelo menos uma letra.")
+    mixed = key_letters + [c for c in letters if c not in key_letters]
+
+    def _keyword_char(char: str):
+        if char == " ":
+            return "/"
+        upper = char.upper()
+        if upper in letters:
+            return mixed[letters.index(upper)]
+        return char
+
+    return _assign_unique_tokens(target_chars, _keyword_char)
+
+
+def generate_affine_mapping(a: int, b: int, chars: list[str] | None = None) -> dict[str, str]:
+    """Cifra afim: ``c = (a·x + b) mod 26`` (e mod 10 nos dígitos).
+
+    `a` tem de ser coprimo com 26 (e com 10 para os dígitos permutarem
+    sem colisões); caso contrário levanta ValueError com o motivo.
+    """
+    import math
+
+    a26, b26 = a % 26, b % 26
+    if math.gcd(a26, 26) != 1:
+        raise ValueError("O fator 'a' tem de ser coprimo com 26 (1, 3, 5, 7, 9, 11, 15, 17, 19, 21, 23 ou 25).")
+    target_chars = _clean_source_chars(chars)
+    letters = string.ascii_uppercase
+    digits = string.digits
+    a10, b10 = a % 10, b % 10
+    use_digits = math.gcd(a10, 10) == 1
+
+    def _affine_char(char: str):
+        if char == " ":
+            return "/"
+        upper = char.upper()
+        if upper in letters:
+            return letters[(a26 * letters.index(upper) + b26) % 26]
+        if char in digits and use_digits:
+            return digits[(a10 * digits.index(char) + b10) % 10]
+        return char
+
+    return _assign_unique_tokens(target_chars, _affine_char)
+
+
+def guesses_from_known_plaintext(ciphertext: str, plaintext: str) -> dict[str, str]:
+    """Palpites por texto conhecido: alinha tokens e deriva token→letra.
+
+    Exige o mesmo número de tokens (contando uma letra por token, como
+    na cifra de substituição da app). Conflitos entre o texto conhecido e
+    os pares já derivados são ignorados (mantém-se o primeiro).
+    """
+    cipher_tokens = ciphertext.split()
+    plain_tokens = plaintext.split()
+    if len(cipher_tokens) != len(plain_tokens):
+        raise ValueError(
+            "O texto conhecido tem de ter o mesmo número de tokens que o texto cifrado."
+        )
+    guesses: dict[str, str] = {}
+    used: set[str] = set()
+    for token, plain in zip(cipher_tokens, plain_tokens, strict=True):
+        base = _case_base_token(token)
+        letter = plain.strip().upper()
+        if not base or len(letter) != 1 or letter in used:
+            continue
+        if base in guesses:
+            continue
+        guesses[base] = letter
+        used.add(letter)
+    return guesses

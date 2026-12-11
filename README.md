@@ -4,7 +4,7 @@
 
 **KRYPHRASIS** (*Kryptos* + *Phrasis*) is a cross-platform substitution cipher and cryptanalysis application built with **Python + Kivy**. It runs natively on **Linux**, **Windows**, and **Android** from a single codebase, storing all alphabets locally with no external servers.
 
-> **Security model — read this:** substitution ciphers are puzzles, not secure cryptography. Anyone with the ciphertext and some time can break them by frequency analysis (this app's Mode B does exactly that, including an automatic trigram solver, now running in the background). Alphabets are stored **in plaintext** in the local data file, and characters without a mapping are emitted as reversible `␟XX` escapes. For real secrets, use the **sealed mode** instead: *Encrypt → Seal with Passphrase* and *Decrypt Mode C* provide passphrase-based authenticated encryption (PBKDF2-HMAC-SHA256, 600k iterations, encrypt-then-MAC, stdlib only) whose security depends only on passphrase strength — pick a long, unique passphrase and store it separately from the message.
+> **Security model — read this:** substitution ciphers are puzzles, not secure cryptography. Anyone with the ciphertext and some time can break them by frequency analysis (this app's Mode B does exactly that, including an automatic trigram solver, now running in the background). Alphabets are stored in the local data file — in plaintext by default, but the Vault can encrypt the whole store at rest with a master passphrase (*Vault → Master Passphrase*) — and characters without a mapping are emitted as reversible `␟XX` escapes. For real secrets, use the **sealed mode** instead: *Encrypt → Seal with Passphrase* and *Decrypt Mode C* provide passphrase-based authenticated encryption (``KRYPH2:`` ChaCha20-Poly1305 AEAD, PBKDF2-HMAC-SHA256 600k iterations, stdlib only; legacy ``KRYPH1:`` seals still open) whose security depends only on passphrase strength — pick a long, unique passphrase and store it separately from the message.
 
 ---
 
@@ -25,6 +25,15 @@
   - **Mode B (Frequency Analysis & Guesses)**: Counts and sorts unique cipher tokens by frequency, with paginated guess inputs, frequency-based suggestions, and an **automatic solver** (trigram hill-climbing over a built-in Portuguese corpus) that respects manual guesses as locked.
 - **Keyboard & Back Navigation**: `Ctrl+1`–`Ctrl+4` switch tabs, `Ctrl+S` saves immediately, and on Android the **Back** button first returns to the Alphabet tab instead of closing the mid-flow (dialogs keep full priority).
 
+- **Classic ciphers tab**: Vigenère and Playfair with a keyword (Playfair shows its 5×5 square), plus new alphabet presets — custom Caesar shift, keyword-derived mixed alphabet, and Affine cipher.
+- **Sealed crypto v2**: new seals are ``KRYPH2:`` (ChaCha20-Poly1305 AEAD, RFC 8439, pure Python/std-lib); ``KRYPH1:`` seals still decrypt. Passphrase dialogs are masked with show/hide, confirmation and a strength meter; Mode C key derivation runs in the background.
+- **Encrypted vault at rest (optional)**: set a master passphrase in the Vault and the whole local store is written as a sealed envelope; on startup it asks to unlock and never overwrites the locked file.
+- **Vault management**: search/filter alphabet cards, duplicate an alphabet, preview its full mapping, creation/modified dates, a QR code of the active alphabet (via `segno`), and QR **reading from image files** (PNG/JPG, via `zxing-cpp` on desktop/CLI — live camera scanning is formally out of scope: there is no p4a recipe for the native decoder on Android, where import remains file/clipboard based).
+- **Files & sharing**: open/save `.txt` directly in Encrypt/Decrypt/Classics, and on Android text shared to the app (`ACTION_SEND`) opens in Decrypt.
+- **Smarter solver**: English or Portuguese trigram models (chosen by the UI language), random-restart “kicks” plus exhaustive pair polishing (escapes cyclic local optima), per-token confidence in Mode B, a cancel button, and known-plaintext guesses.
+- **Optional history & drafts**: opt-in (off by default) recording of copied/sent messages in the Vault, with reuse and clear; Encrypt/Decrypt drafts can likewise be persisted across restarts — and are stored **sealed inside the encrypted vault** automatically when a master passphrase is active.
+- **Appearance prefs**: dark/light theme and font size (applied on restart).
+- **Headless CLI**: `kryphrasis encrypt/decrypt/caesar/keyword/affine/vigenere/playfair/seal/open/solve/validate/list` (`cli.py`) for scripting.
 - **Language (PT/EN)**: in-app toggle (Vault → Language) backed by a persisted preference; static UI strings translate via a central catalog and dynamic sentences via regex patterns (unmatched text falls back to the base language).
 - **File import/export**: pick `.json`/`.txt` files (alphabet, full backup, or sealed backup) and export sealed backups directly to a folder, in addition to the clipboard dialogs.
 - **Local Vault & Portability**:
@@ -40,6 +49,8 @@
 ```text
 KRYPHRASIS/
 ├── main.py                       # App entry point, ScreenManager & controller
+├── cli.py                        # Headless CLI (kryphrasis …)
+├── intent_filters.xml            # Android ACTION_SEND filter (shared text → Decrypt)
 ├── buildozer.spec                # Android APK packaging configuration
 ├── .github/workflows/ci.yml      # Continuous integration (lint + tests)
 ├── pyproject.toml                # Project metadata & tooling config
@@ -52,10 +63,11 @@ KRYPHRASIS/
 │   ├── generate_icons.py         # Pillow script to regenerate PNG icons
 │   └── generate_adaptive_icons.py # Android adaptive icon assets
 ├── core/
-│   ├── cipher.py                 # Substitution, Caesar, Atbash, frequency & Unicode logic
+│   ├── cipher.py                 # Substitution, Caesar, Atbash, keyword, Affine, frequency & Unicode
+│   ├── classical.py              # Vigenère & Playfair (pure functions)
 │   ├── constants.py              # Base characters, symbol pool & security notice
-│   ├── secure_cipher.py          # Passphrase-sealed authenticated encryption (stdlib only)
-│   ├── solver.py                 # Automatic cryptanalysis (trigram hill-climbing)
+│   ├── secure_cipher.py          # KRYPH2 ChaCha20-Poly1305 seals (+ legacy KRYPH1 reader, stdlib only)
+│   ├── solver.py                 # Automatic cryptanalysis (trigram hill-climbing + kicks, PT/EN)
 │   └── validator.py              # Mapping validation & conflict detection
 ├── storage/
 │   ├── alphabet_repository.py    # Atomic JSON persistence, import/export & backups
@@ -65,7 +77,7 @@ KRYPHRASIS/
 │   ├── theme.py                  # Color palette, surface helpers & typography
 │   ├── components/               # AppButton, AppTextInput, AppPopup, Toast & dialogs
 │   └── screens/                  # Editor, Encrypt, Decrypt & Vault screens
-└── tests/                        # Unit & Kivy UI integration test suite (203 tests)
+└── tests/                        # Unit & Kivy UI integration test suite (238 tests)
 ```
 
 ---

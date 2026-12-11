@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """KRYPHRASIS — Aplicação nativa multiplataforma feita com Python + Kivy."""
 
+import json
 import logging
 from concurrent.futures import Future
 from pathlib import Path
@@ -22,10 +23,13 @@ from kivy.utils import platform
 from core.cipher import (
     decrypt_text_with_mapping,
     encrypt_text_with_mapping,
+    generate_affine_mapping,
     generate_atbash_mapping,
     generate_caesar_mapping,
     generate_identity_mapping,
+    generate_keyword_mapping,
     generate_random_mapping,
+    guesses_from_known_plaintext,
     invert_mapping,
 )
 from core.constants import BASE_CHARS
@@ -38,20 +42,32 @@ from storage.alphabet_repository import (
     UnsupportedStorageVersionError,
 )
 from storage.app_state import (
+    append_history,
     build_snapshot,
     classify_import_text,
     copy_collection,
+    shared_text_from_intent,
+    touch_metadata,
     unique_alphabet_name,
     validate_alphabet_name,
 )
 from storage.autosave_coordinator import AUTOSAVE_DEBOUNCE, AutosaveCoordinator
 from ui.components.buttons import AppButton
 from ui.components.dialogs import has_open_modal, show_info_dialog, show_toast
+from ui.screens.classical_screen import ClassicalScreen
 from ui.screens.decrypt_screen import DecryptScreen
 from ui.screens.editor_screen import EditorScreen
 from ui.screens.encrypt_screen import EncryptScreen
 from ui.screens.vault_screen import VaultScreen
-from ui.theme import THEME, apply_surface, format_count, make_label, make_wrapping_label
+from ui.theme import (
+    THEME,
+    apply_surface,
+    format_count,
+    make_label,
+    make_wrapping_label,
+    set_font_scale,
+    set_theme,
+)
 
 
 def _apply_minimum_window_size(width: int, height: int) -> None:
@@ -139,6 +155,8 @@ class KryphrasisApp(App):
     guesses = DictProperty({})
     saved_guesses = DictProperty({})
     prefs = DictProperty({})
+    alphabet_metadata = DictProperty({})
+    _vault_locked = False
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -203,9 +221,23 @@ class KryphrasisApp(App):
         self.saved_alphabets, self.active_alphabet_name = self.repository.load()
         self.saved_guesses = dict(self.repository.saved_guesses)
         self.prefs = dict(self.repository.saved_prefs)
+        self.alphabet_metadata = {
+            name: dict(entry) for name, entry in self.repository.saved_metadata.items()
+        }
+        self._vault_locked = bool(self.repository.needs_passphrase)
         set_language(str(self.prefs.get("language", "pt")))
+        set_theme(str(self.prefs.get("theme", "dark")))
+        try:
+            set_font_scale(float(self.prefs.get("font_scale", "1.0")))
+        except (TypeError, ValueError):
+            set_font_scale(1.0)
+        Window.clearcolor = THEME["bg_window"]
         self.mapping = dict(self.saved_alphabets.get(self.active_alphabet_name, {}))
         self.guesses = dict(self.saved_guesses.get(self.active_alphabet_name, {}))
+        # Rascunhos persistidos (opt-in ou cofre cifrado já desbloqueado).
+        if self.prefs.get("keep_drafts"):
+            self.encrypt_source_text = str(self.prefs.get("draft_encrypt", "") or "")
+            self.decrypt_source_text = str(self.prefs.get("draft_decrypt", "") or "")
 
         # 2. Layout Raiz
         root = BoxLayout(orientation="vertical", padding=[dp(12), dp(10)], spacing=dp(10))
@@ -267,11 +299,12 @@ class KryphrasisApp(App):
         root.add_widget(self.feedback_label)
 
         # 4. Barra de Abas (Navigation Bar com Ícones Reais)
-        tabs_grid = GridLayout(cols=4, size_hint_y=None, height=dp(48), spacing=dp(8))
+        tabs_grid = GridLayout(cols=5, size_hint_y=None, height=dp(48), spacing=dp(8))
         tabs_config = [
             ("editor", "Alfabeto", "alphabet"),
             ("encrypt", "Cifrar", "lock"),
             ("decrypt", "Decifrar", "unlock"),
+            ("classical", "Clássicas", "sparkles"),
             ("vault", "Cofre", "vault"),
         ]
 
@@ -295,11 +328,13 @@ class KryphrasisApp(App):
         self.editor_screen = EditorScreen(self, name="editor")
         self.encrypt_screen = EncryptScreen(self, name="encrypt")
         self.decrypt_screen = DecryptScreen(self, name="decrypt")
+        self.classical_screen = ClassicalScreen(self, name="classical")
         self.vault_screen = VaultScreen(self, name="vault")
 
         self.screen_manager.add_widget(self.editor_screen)
         self.screen_manager.add_widget(self.encrypt_screen)
         self.screen_manager.add_widget(self.decrypt_screen)
+        self.screen_manager.add_widget(self.classical_screen)
         self.screen_manager.add_widget(self.vault_screen)
 
         # Moldura estética do conteúdo
@@ -310,7 +345,7 @@ class KryphrasisApp(App):
 
         # 6. Dica de atalhos (só faz sentido com teclado físico)
         self.shortcuts_label = make_label(
-            "Ctrl+1–4 abas · Ctrl+S guardar · Ctrl+Z anular",
+            "Ctrl+1–5 abas · Ctrl+S guardar · Ctrl+Z anular",
             height=18,
             color=THEME["text_secondary"],
             font_size=9,
@@ -347,13 +382,36 @@ class KryphrasisApp(App):
         self.encrypt_screen.encrypt_now()
         self.decrypt_screen.refresh_from_controller()
         # A lista do cofre é construída só quando o separador é aberto.
-        if self.repository and self.repository.last_load_error:
+        self._consume_android_share()
+        if self._vault_locked:
+            self.vault_screen.prompt_unlock()
+        if self.repository and self.repository.last_load_error and not self._vault_locked:
             show_info_dialog(
                 "Aviso sobre os dados locais",
                 "Parte do ficheiro local não pôde ser lida. Revise os alfabetos disponíveis e, "
                 "se necessário, restaure um backup no separador Cofre antes de fazer alterações.\n\n"
                 f"Detalhe: {self.repository.last_load_error}",
             )
+
+    def _consume_android_share(self):
+        """Texto partilhado para a app no Android (ACTION_SEND), se existir.
+
+        Best-effort e só no Android: lê o intent da atividade via pyjnius
+        e mete o texto no campo cifrado/decifrado; no desktop ou sem
+        pyjnius é um no-op silencioso.
+        """
+        if platform != "android":
+            return
+        try:
+            from jnius import autoclass
+
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            text = shared_text_from_intent(activity.getIntent())
+            if text:
+                self.decrypt_source_text = text
+                self.decrypt_screen.set_cipher_text(text)
+        except Exception:
+            pass
 
     def update_header_status(self, validation=None):
         """Atualiza o resumo visual, reutilizando uma validação já calculada."""
@@ -376,7 +434,7 @@ class KryphrasisApp(App):
                 self.switch_screen("editor")
                 return True
             return False
-        screens = {49: "editor", 50: "encrypt", 51: "decrypt", 52: "vault"}
+        screens = {49: "editor", 50: "encrypt", 51: "decrypt", 52: "vault", 53: "classical"}
         if key in screens and "ctrl" in modifiers:
             self.switch_screen(screens[key])
             return True
@@ -435,6 +493,10 @@ class KryphrasisApp(App):
         self.saved_guesses[self.active_alphabet_name] = dict(self.guesses)
         return True
 
+    @staticmethod
+    def _copy_metadata(metadata):
+        return {name: dict(entry) for name, entry in (metadata or {}).items()}
+
     def _snapshot_state(self):
         return build_snapshot(
             saved_alphabets=self.saved_alphabets,
@@ -445,6 +507,7 @@ class KryphrasisApp(App):
             prefs=self.prefs,
             dirty=self._dirty,
             revision=self._state_revision,
+            metadata=self._copy_metadata(self.alphabet_metadata),
         )
 
     def _restore_state(self, snapshot):
@@ -460,6 +523,7 @@ class KryphrasisApp(App):
         self.mapping = dict(snapshot["mapping"])
         self.guesses = dict(snapshot["guesses"])
         self.prefs = dict(snapshot.get("prefs", {}))
+        self.alphabet_metadata = self._copy_metadata(snapshot.get("metadata", {}))
         self._dirty = snapshot["dirty"]
         self._state_revision = snapshot["revision"]
         if self._dirty and not self._stopping:
@@ -706,6 +770,8 @@ class KryphrasisApp(App):
 
     def schedule_autosave(self, _increment: bool = True):
         """Debounce de salvamento; cada edição invalida o snapshot anterior."""
+        if self._vault_locked:
+            return  # cofre cifrado por desbloquear: nunca sobrescrever o envelope
         coordinator = self._coord()
         coordinator.mark_dirty(_increment)
         coordinator.schedule(Clock.schedule_once, self._do_autosave, AUTOSAVE_DEBOUNCE)
@@ -720,15 +786,22 @@ class KryphrasisApp(App):
         saved = self._copy_collection(self.saved_alphabets)
         guesses = self._copy_collection(self.saved_guesses)
         active = self.active_alphabet_name
-        self._coord().submit(
-            self.repository.save,
-            (saved, active, guesses, dict(self.prefs)),
-            self._autosave_done,
-        )
+        metadata = self._copy_metadata(self.alphabet_metadata)
+        prefs_copy = dict(self.prefs)
+
+        repository = self.repository
+        assert repository is not None
+
+        def _save_snapshot():
+            repository.save(saved, active, guesses, prefs_copy, metadata=metadata)
+
+        self._coord().submit(_save_snapshot, (), self._autosave_done)
 
     def _persist_to_disk(self, show_errors: bool = True, allow_unsupported: bool = False) -> bool:
         """Devolve sucesso real para impedir mensagens de falso sucesso."""
         if not self.repository:
+            return False
+        if self._vault_locked and not allow_unsupported:
             return False
         try:
             self.repository.save(
@@ -737,6 +810,7 @@ class KryphrasisApp(App):
                 self._copy_collection(self.saved_guesses),
                 dict(self.prefs),
                 allow_unsupported=allow_unsupported,
+                metadata=self._copy_metadata(self.alphabet_metadata),
             )
         except Exception as exc:
             Logger.exception("KRYPHRASIS: falha ao gravar dados locais")
@@ -767,6 +841,7 @@ class KryphrasisApp(App):
             self.notify("Não foi possível guardar a gravação anterior", error=True)
             return False
         self.mapping = dict(candidate)
+        touch_metadata(self.alphabet_metadata, self.active_alphabet_name)
         self._dirty = True
         success = self._persist_active(show_errors=False)
         if not success:
@@ -807,6 +882,36 @@ class KryphrasisApp(App):
             self.notify("Modelo Atbash (A<->Z) aplicado e guardado")
             return True
         return False
+
+    def apply_keyword_alphabet(self, keyword: str) -> bool:
+        """Aplica alfabeto misto derivado de uma palavra-chave."""
+        chars = list(dict.fromkeys(BASE_CHARS + list(self.mapping.keys())))
+        try:
+            candidate = generate_keyword_mapping(keyword, chars=chars)
+        except ValueError as exc:
+            self.notify(str(exc), error=True)
+            return False
+        if self._commit_mapping(candidate):
+            self.notify("Alfabeto por palavra-chave aplicado e guardado")
+            return True
+        return False
+
+    def apply_affine_alphabet(self, a: int, b: int) -> bool:
+        """Aplica cifra afim c=(a·x+b) mod 26."""
+        chars = list(dict.fromkeys(BASE_CHARS + list(self.mapping.keys())))
+        try:
+            candidate = generate_affine_mapping(a, b, chars=chars)
+        except ValueError as exc:
+            self.notify(str(exc), error=True)
+            return False
+        if self._commit_mapping(candidate):
+            self.notify(f"Cifra afim ({a}, {b}) aplicada e guardada")
+            return True
+        return False
+
+    def guesses_from_known_plaintext(self, plaintext: str) -> dict[str, str]:
+        """Palpites derivados de um texto conhecido alinhado ao cifrado atual."""
+        return guesses_from_known_plaintext(self.decrypt_source_text, plaintext)
 
     def invert_current_alphabet(self) -> bool:
         """Inverte correspondências apenas se o resultado continuar válido."""
@@ -892,6 +997,7 @@ class KryphrasisApp(App):
         self.active_alphabet_name = name
         self.saved_alphabets[name] = dict(self.mapping)
         self.saved_guesses[name] = dict(self.guesses)
+        touch_metadata(self.alphabet_metadata, name)
         self._dirty = True
         if not self._persist_to_disk(show_errors=False):
             return self._rollback_mutation(
@@ -938,6 +1044,12 @@ class KryphrasisApp(App):
             return "Não foi possível concluir a gravação anterior antes de renomear."
         self.saved_alphabets[new_name] = self.saved_alphabets.pop(old_name)
         self.saved_guesses[new_name] = self.saved_guesses.pop(old_name, {})
+        if old_name in self.alphabet_metadata:
+            touch_metadata(self.alphabet_metadata, new_name)
+            self.alphabet_metadata[new_name] = {
+                **self.alphabet_metadata.pop(old_name),
+                "modified": self.alphabet_metadata[new_name]["modified"],
+            }
         if self.active_alphabet_name == old_name:
             self.active_alphabet_name = new_name
         self._dirty = True
@@ -959,6 +1071,7 @@ class KryphrasisApp(App):
             return "Não foi possível concluir a gravação anterior antes de apagar."
         self.saved_alphabets.pop(name)
         self.saved_guesses.pop(name, None)
+        self.alphabet_metadata.pop(name, None)
         mapping_changed = self.active_alphabet_name == name
         if mapping_changed:
             self.active_alphabet_name = next(iter(self.saved_alphabets))
@@ -972,6 +1085,166 @@ class KryphrasisApp(App):
         self._refresh_after_alphabet_change(mapping_changed=mapping_changed)
         return None
 
+    def duplicate_alphabet(self, name: str) -> str | None:
+        """Clona um alfabeto guardado com nome único derivado."""
+        if name not in self.saved_alphabets:
+            return "O alfabeto escolhido já não existe."
+        snapshot = self._begin_mutation()
+        if snapshot is None:
+            return "Não foi possível concluir a gravação anterior antes de duplicar."
+        new_name = self._unique_alphabet_name(name)
+        source_mapping = self.mapping if name == self.active_alphabet_name else self.saved_alphabets[name]
+        source_guesses = self.guesses if name == self.active_alphabet_name else self.saved_guesses.get(name, {})
+        self.saved_alphabets[new_name] = dict(source_mapping)
+        self.saved_guesses[new_name] = dict(source_guesses)
+        touch_metadata(self.alphabet_metadata, new_name)
+        self._dirty = True
+        if not self._persist_to_disk(show_errors=False):
+            return self._rollback_mutation(
+                snapshot, "Não foi possível gravar a duplicação. Nada foi alterado."
+            )
+        self._refresh_after_alphabet_change(mapping_changed=False)
+        return None
+
+    # ----------------- Cofre cifrado / histórico -----------------
+    def unlock_vault(self, passphrase: str) -> str | None:
+        """Desbloqueia o cofre cifrado e adota o snapshot guardado."""
+        if self.repository is None:
+            return "O repositório de dados não está disponível."
+        try:
+            saved, active = self.repository.unlock(passphrase)
+        except ValueError as exc:
+            return str(exc)
+        except Exception as exc:  # disco, formato inesperado, etc.
+            return f"Não foi possível desbloquear o cofre: {exc}"
+        self._vault_locked = False
+        self.saved_alphabets = saved
+        self.active_alphabet_name = active
+        self.saved_guesses = dict(self.repository.saved_guesses)
+        self.prefs = dict(self.repository.saved_prefs)
+        self.alphabet_metadata = self._copy_metadata(self.repository.saved_metadata)
+        self.mapping = dict(saved.get(active, {}))
+        self.guesses = dict(self.saved_guesses.get(active, {}))
+        # Rascunhos selados dentro do cofre: repõe os textos de trabalho.
+        draft_encrypt = self.get_draft("encrypt")
+        draft_decrypt = self.get_draft("decrypt")
+        if draft_encrypt:
+            self.encrypt_source_text = draft_encrypt
+        if draft_decrypt:
+            self.decrypt_source_text = draft_decrypt
+        self._dirty = False
+        self._refresh_after_alphabet_change(mapping_changed=True)
+        if hasattr(self, "vault_screen"):
+            self.vault_screen.refresh_list()
+            self.vault_screen.refresh_history()
+        if draft_encrypt and hasattr(self, "encrypt_screen"):
+            self.encrypt_screen.input_field.text = draft_encrypt
+        if draft_decrypt and hasattr(self, "decrypt_screen"):
+            self.decrypt_screen.set_cipher_text(draft_decrypt)
+        return None
+
+    def set_master_passphrase(self, passphrase: str) -> str | None:
+        """Liga a cifragem em repouso e regrava já o ficheiro local."""
+        if self.repository is None:
+            return "O repositório de dados não está disponível."
+        if self._vault_locked:
+            return "Desbloqueie o cofre primeiro."
+        snapshot = self._begin_mutation()
+        if snapshot is None:
+            return "Não foi possível concluir a gravação anterior."
+        self.repository.enable_encryption(passphrase)
+        self._dirty = True
+        if not self._persist_to_disk(show_errors=False):
+            self.repository.disable_encryption()
+            return self._rollback_mutation(
+                snapshot, "Não foi possível cifrar o cofre. Nada foi alterado."
+            )
+        return None
+
+    def remove_master_passphrase(self) -> str | None:
+        """Desliga a cifragem em repouso e regrava em claro."""
+        if self.repository is None:
+            return "O repositório de dados não está disponível."
+        if self._vault_locked:
+            return "Desbloqueie o cofre primeiro."
+        snapshot = self._begin_mutation()
+        if snapshot is None:
+            return "Não foi possível concluir a gravação anterior."
+        self.repository.disable_encryption()
+        self._dirty = True
+        if not self._persist_to_disk(show_errors=False):
+            return self._rollback_mutation(
+                snapshot, "Não foi possível remover a cifragem. Nada foi alterado."
+            )
+        return None
+
+    def get_history(self) -> list[dict]:
+        """Histórico opt-in guardado nas preferências (JSON serializado)."""
+        try:
+            raw = json.loads(str(self.prefs.get("history_json", "[]")))
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(raw, list):
+            return []
+        return [entry for entry in raw if isinstance(entry, dict) and entry.get("text")]
+
+    def record_history(self, kind: str, text: str) -> None:
+        """Regista no histórico apenas se o utilizador aderiu (opt-in)."""
+        if not text or not self.prefs.get("keep_history"):
+            return
+        updated = append_history(self.get_history(), kind, text,
+                                 self.active_alphabet_name)
+        self.prefs = {**self.prefs,
+                      "history_json": json.dumps(updated, ensure_ascii=False)}
+        self.schedule_autosave()
+
+    def drafts_enabled(self) -> bool:
+        """Rascunhos: opt-in explícito, ou automáticos com cofre cifrado.
+
+        Com a palavra-passe mestra ativa as preferências (incluindo os
+        rascunhos) vivem dentro do envelope selado — selados em repouso.
+        Sem cifragem, só guardam se o utilizador ativar «Guardar Rascunhos».
+        """
+        if self.prefs.get("keep_drafts"):
+            return True
+        repository = self.repository
+        return bool(repository is not None and repository.is_encrypted
+                    and not self._vault_locked)
+
+    def set_draft(self, kind: str, text: str) -> None:
+        """Persiste o rascunho de Cifrar/Decifrar (se ativo), sem undo."""
+        if kind not in ("encrypt", "decrypt") or not self.drafts_enabled():
+            return
+        key = f"draft_{kind}"
+        if text:
+            if self.prefs.get(key) == text:
+                return
+            self.prefs = {**self.prefs, key: text}
+        else:
+            if key not in self.prefs:
+                return
+            self.prefs = {k: v for k, v in self.prefs.items() if k != key}
+        self.schedule_autosave()
+
+    def get_draft(self, kind: str) -> str:
+        return str(self.prefs.get(f"draft_{kind}", "") or "")
+
+    def clear_drafts(self) -> None:
+        changed = False
+        new_prefs = dict(self.prefs)
+        for kind in ("encrypt", "decrypt"):
+            if f"draft_{kind}" in new_prefs:
+                new_prefs.pop(f"draft_{kind}")
+                changed = True
+        if changed:
+            self.prefs = new_prefs
+            self.schedule_autosave()
+
+    def clear_history(self) -> None:
+        if "history_json" in self.prefs:
+            self.prefs = {k: v for k, v in self.prefs.items() if k != "history_json"}
+            self.schedule_autosave()
+
     def export_active_json(self) -> str:
         return AlphabetRepository.export_json(self.active_alphabet_name, self.mapping)
 
@@ -984,7 +1257,9 @@ class KryphrasisApp(App):
         saved[self.active_alphabet_name] = dict(self.mapping)
         guesses = self._copy_collection(self.saved_guesses)
         guesses[self.active_alphabet_name] = dict(self.guesses)
-        return AlphabetRepository.export_full_backup(saved, self.active_alphabet_name, guesses)
+        return AlphabetRepository.export_full_backup(
+            saved, self.active_alphabet_name, guesses,
+            metadata=self._copy_metadata(self.alphabet_metadata))
 
     def export_sealed_full_backup(self, passphrase: str) -> str:
         """Backup completo selado: os alfabetos não viajam em claro."""
@@ -1020,6 +1295,7 @@ class KryphrasisApp(App):
         self.guesses = {}
         self.saved_alphabets[name] = dict(mapping)
         self.saved_guesses[name] = {}
+        touch_metadata(self.alphabet_metadata, name)
         self._dirty = True
         if not self._persist_to_disk(show_errors=False):
             return self._rollback_mutation(
@@ -1048,6 +1324,14 @@ class KryphrasisApp(App):
         self._push_undo(snapshot)
         self.saved_alphabets = saved
         self.saved_guesses = guesses
+        try:
+            restored_metadata = AlphabetRepository.import_backup_metadata(raw_json)
+        except Exception:
+            restored_metadata = {}
+        self.alphabet_metadata = restored_metadata
+        for restored_name in saved:
+            if restored_name not in self.alphabet_metadata:
+                touch_metadata(self.alphabet_metadata, restored_name)
         self.active_alphabet_name = active
         self.mapping = dict(saved[active])
         self.guesses = dict(guesses.get(active, {}))
@@ -1081,6 +1365,7 @@ class KryphrasisApp(App):
             self.encrypt_screen,
             self.editor_screen,
             self.decrypt_screen,
+            self.classical_screen,
             self.vault_screen,
         ):
             Window.unbind(width=screen._on_window_width)

@@ -155,10 +155,25 @@ class KivyIntegrationRegressions(unittest.TestCase):
         self.assertEqual(self.app.decrypt_screen.mode, "C")
         self.app.decrypt_screen.secure_passphrase = "frase longa de teste"
         self.app.decrypt_screen.decrypt_now()
+        # O Modo C deriva a chave em segundo plano: bombear o relógio.
+        from kivy.clock import Clock
+
+        deadline = time.time() + 15
+        while time.time() < deadline and self.app.decrypt_screen.decrypted_output.text != original:
+            Clock.tick()
+            time.sleep(0.02)
+        Clock.tick()
         self.assertEqual(self.app.decrypt_screen.decrypted_output.text, original)
 
-        self.app.decrypt_screen.secure_passphrase = "palavra-passe errada"
+        self.app.decrypt_screen.secure_passphrase = "palavra-passe errada com espaços "
+        # A chave de decifragem inclui a passphrase: nova tentativa em background.
+        self.app.decrypt_screen._last_decryption_key = None
         self.app.decrypt_screen.decrypt_now()
+        deadline = time.time() + 15
+        while time.time() < deadline and "incorreta" not in self.app.decrypt_screen.decrypt_error_label.text:
+            Clock.tick()
+            time.sleep(0.02)
+        Clock.tick()
         self.assertIn("incorreta", self.app.decrypt_screen.decrypt_error_label.text)
         self.assertEqual(self.app.decrypt_screen.decrypted_output.text, "")
 
@@ -1129,6 +1144,124 @@ class KivyIntegrationRegressions(unittest.TestCase):
         reloaded = main.AlphabetRepository(self.path)
         reloaded.load()
         self.assertTrue(reloaded.saved_prefs.get("remove_accents"))
+
+    def test_classical_screen_vigenere_roundtrip(self):
+        screen = self.app.classical_screen
+        self.assertEqual(self.app.screen_manager.screen_names.count("classical"), 1)
+        screen.key_input.text = "lemon"
+        screen.input_field.text = "attackatdawn"
+        self.assertEqual(screen.run(), "lxfopvefrnhr")
+        screen._set_mode("decrypt")
+        screen.input_field.text = "lxfopvefrnhr"
+        self.assertEqual(screen.run(), "attackatdawn")
+
+    def test_keyword_and_affine_presets_apply(self):
+        self.assertTrue(self.app.apply_keyword_alphabet("segredo"))
+        self.assertEqual(self.app.mapping["A"], "S")
+        self.assertTrue(self.app.flush_autosave())
+        self.assertFalse(self.app.apply_affine_alphabet(2, 3))
+        self.assertTrue(self.app.apply_affine_alphabet(5, 8))
+        self.assertEqual(self.app.mapping["A"], "I")
+
+    def test_duplicate_search_and_metadata_in_vault(self):
+        self.assertIsNone(self.app.save_named_alphabet("BaseDup"))
+        self.assertIsNone(self.app.duplicate_alphabet("BaseDup"))
+        self.assertIn("BaseDup (2)", self.app.saved_alphabets)
+        self.assertIn("BaseDup", self.app.alphabet_metadata)
+        self.app.flush_autosave()
+        import json as _json
+
+        stored = _json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertIn("BaseDup", stored.get("metadata", {}))
+
+        vault = self.app.vault_screen
+        vault.search_input.text = "basedup"
+        vault.refresh_list()
+        self.assertEqual(len(vault.cards_container.children), 2)  # BaseDup + cópia
+
+    def test_master_password_encrypts_and_unlocks_vault(self):
+        self.assertIsNone(self.app.save_named_alphabet("CoisaSecreta"))
+        passphrase = "frase mestra de teste longa"
+        self.assertIsNone(self.app.set_master_passphrase(passphrase))
+        raw = self.path.read_text(encoding="utf-8")
+        self.assertIn("kryphrasis_encrypted_vault", raw)
+        self.assertNotIn("CoisaSecreta", raw)
+
+        self.assertIsNotNone(self.app.unlock_vault("passphrase errada qualquer"))
+        self.assertIsNone(self.app.unlock_vault(passphrase))
+        self.assertIn("CoisaSecreta", self.app.saved_alphabets)
+        self.assertFalse(self.app._vault_locked)
+        # continua cifrado em disco
+        self.assertIn("kryphrasis_encrypted_vault",
+                      self.path.read_text(encoding="utf-8"))
+
+    def test_qr_dialog_opens_for_active_alphabet(self):
+        import importlib.util
+
+        if importlib.util.find_spec("segno") is None:
+            self.skipTest("segno não instalado")
+        from ui.components.dialogs import has_open_modal
+
+        self.app.vault_screen._show_qr_dialog('{"name": "T", "mapping": {"A": "Δ"}}', "QR: T")
+        self.assertTrue(has_open_modal())
+
+    def test_qr_image_imports_alphabet(self):
+        import importlib.util
+        import io as _io
+
+        if importlib.util.find_spec("segno") is None or importlib.util.find_spec("zxingcpp") is None:
+            self.skipTest("segno/zxing-cpp não instalados")
+        import segno as _segno
+
+        from core.qr import decode_qr_from_image_bytes
+
+        payload = self.app.export_active_json()
+        buffer = _io.BytesIO()
+        _segno.make(payload, error="m").save(buffer, kind="png", scale=10, border=4)
+        text = decode_qr_from_image_bytes(buffer.getvalue())
+        self.assertEqual(text, payload)
+        self.app.vault_screen._handle_imported_file_text(text)
+        self.assertEqual(self.app.active_alphabet_name, "Cifra inicial (2)")
+
+    def test_drafts_not_stored_by_default(self):
+        self.app.encrypt_screen.input_field.text = "rascunho que não deve persistir"
+        self.assertNotIn("draft_encrypt", self.app.prefs)
+
+    def test_drafts_persist_when_opted_in(self):
+        self.app.set_preference("keep_drafts", True)
+        self.app.encrypt_screen.input_field.text = "rascunho cifrar 123"
+        self.app.decrypt_screen.set_cipher_text("Δ Ω Ψ")
+        self.assertTrue(self.app.flush_autosave())
+        reloaded = main.AlphabetRepository(self.path)
+        reloaded.load()
+        self.assertEqual(reloaded.saved_prefs.get("draft_encrypt"), "rascunho cifrar 123")
+        self.assertEqual(reloaded.saved_prefs.get("draft_decrypt"), "Δ Ω Ψ")
+
+    def test_drafts_are_sealed_when_master_enabled(self):
+        passphrase = "frase mestra de teste longa"
+        self.assertIsNone(self.app.set_master_passphrase(passphrase))
+        self.assertTrue(self.app.drafts_enabled())
+        self.app.set_draft("encrypt", "texto rascunho selado xyz")
+        self.assertTrue(self.app.flush_autosave())
+        raw = self.path.read_text(encoding="utf-8")
+        self.assertIn("kryphrasis_encrypted_vault", raw)
+        self.assertNotIn("texto rascunho selado xyz", raw)
+        reloaded = main.AlphabetRepository(self.path)
+        reloaded.load()
+        self.assertTrue(reloaded.needs_passphrase)
+        _saved, _active = reloaded.unlock(passphrase)
+        self.assertEqual(reloaded.saved_prefs.get("draft_encrypt"),
+                         "texto rascunho selado xyz")
+
+    def test_history_opt_in_records_and_clears(self):
+        self.assertEqual(self.app.get_history(), [])
+        self.app.record_history("cifrado", "Δ Ω")
+        self.assertEqual(self.app.get_history(), [])  # opt-in desligado por omissão
+        self.app.set_preference("keep_history", True)
+        self.app.record_history("cifrado", "Δ Ω")
+        self.assertEqual(self.app.get_history()[0]["text"], "Δ Ω")
+        self.app.clear_history()
+        self.assertEqual(self.app.get_history(), [])
 
 
 if __name__ == "__main__":
