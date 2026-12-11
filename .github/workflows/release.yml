@@ -107,11 +107,19 @@ jobs:
           yes | "$SDKMANAGER" --sdk_root="$SDK" \
             "platforms;android-35" "build-tools;35.0.0" "platform-tools"
           sed -i "/android.accept_sdk_license/a android.skip_update = True" buildozer.spec
+          build_status=0
           if [ "$HAVE_KEYSTORE" = "true" ]; then
-            buildozer -v android release
+            buildozer -v android release > buildozer-final.log 2>&1 || build_status=$?
           else
-            buildozer -v android debug
+            buildozer -v android debug > buildozer-final.log 2>&1 || build_status=$?
           fi
+          if [ "$build_status" -ne 0 ]; then
+            tail -10 buildozer-final.log | cat -n | while IFS= read -r line; do
+              echo "::error title=Buildozer tail::$line"; done
+            cat buildozer-final.log
+            exit 1
+          fi
+          tail -20 buildozer-final.log
           mkdir -p dist-apk
           # release gera .aab; debug gera .apk
           cp bin/*.aab dist-apk/kryphrasis-android.aab 2>/dev/null \

@@ -1,6 +1,7 @@
-<?xml version="1.0" encoding="utf-8"?>
 <!-- Filtro para receber texto partilhado (ACTION_SEND, text/plain):
-     o main.py lê android.intent.extra.TEXT e abre-o em Decifrar. -->
+     o main.py lê android.intent.extra.TEXT e abre-o em Decifrar.
+     SEM declaração <?xml?>: o p4a insere este ficheiro no meio do
+     AndroidManifest.xml (a declaração a meio do documento é inválida). -->
 <intent-filter xmlns:android="http://schemas.android.com/apk/res/android">
     <action android:name="android.intent.action.SEND" />
     <category android:name="android.intent.category.DEFAULT" />

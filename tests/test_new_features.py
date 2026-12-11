@@ -397,6 +397,11 @@ class AndroidIntentTests(unittest.TestCase):
         self.assertIn("text/plain", mime)
         spec = (root / "buildozer.spec").read_text(encoding="utf-8")
         self.assertIn("android.manifest.intent_filters = intent_filters.xml", spec)
+        # O p4a insere o ficheiro no corpo do manifesto: declaração
+        # <?xml?> a meio do documento tornaria o manifesto inválido
+        # (foi o que fez falhar o job Android da v1.4.1).
+        self.assertFalse((root / "intent_filters.xml").read_text(
+            encoding="utf-8").lstrip().startswith("<?xml"))
 
 
 class ReleaseWorkflowTests(unittest.TestCase):
