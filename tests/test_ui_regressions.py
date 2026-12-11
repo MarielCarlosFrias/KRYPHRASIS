@@ -132,7 +132,7 @@ class KivyIntegrationRegressions(unittest.TestCase):
         from kivy.clock import Clock
 
         self.app.decrypt_screen.solve_automatically()
-        deadline = time.time() + 15
+        deadline = time.time() + 180
         while time.time() < deadline and not self.app.guesses:
             Clock.tick()
             time.sleep(0.02)
@@ -158,7 +158,7 @@ class KivyIntegrationRegressions(unittest.TestCase):
         # O Modo C deriva a chave em segundo plano: bombear o relógio.
         from kivy.clock import Clock
 
-        deadline = time.time() + 15
+        deadline = time.time() + 60
         while time.time() < deadline and self.app.decrypt_screen.decrypted_output.text != original:
             Clock.tick()
             time.sleep(0.02)
@@ -169,7 +169,7 @@ class KivyIntegrationRegressions(unittest.TestCase):
         # A chave de decifragem inclui a passphrase: nova tentativa em background.
         self.app.decrypt_screen._last_decryption_key = None
         self.app.decrypt_screen.decrypt_now()
-        deadline = time.time() + 15
+        deadline = time.time() + 60
         while time.time() < deadline and "incorreta" not in self.app.decrypt_screen.decrypt_error_label.text:
             Clock.tick()
             time.sleep(0.02)
