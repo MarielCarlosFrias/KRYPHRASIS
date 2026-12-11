@@ -171,15 +171,20 @@ jobs:
           KIVY_WINDOW: ${{ runner.os == 'Windows' && 'sdl2' || 'mock' }}
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then SEP=";"; else SEP=":"; fi
+          # Diagnóstico (anotações numeradas legíveis na página do run):
+          python -c "import kivy.core.window; print('WINDOW_IMPORT_OK')" \
+            > diag.log 2>&1; echo "diag import exit=$?"
+          tail -15 diag.log | cat -n | while IFS= read -r line; do
+            echo "::warning title=Diag import::$line"; done
           pyinstaller --noconfirm --clean --name kryphrasis \
             --add-data "assets${SEP}assets" \
-            main.py > pyinstaller.log 2>&1 || {
-              grep -E 'ERROR|Traceback|ModuleNotFound|No module named' pyinstaller.log \
-                | tail -30 \
-                | while IFS= read -r line; do echo "::error title=PyInstaller build::$line"; done
-              tail -40 pyinstaller.log
-              exit 1
-            }
+            main.py > pyinstaller.log 2>&1
+          build_status=$?
+          if [ "$build_status" -ne 0 ]; then
+            tail -30 pyinstaller.log | cat -n | while IFS= read -r line; do
+              echo "::error title=PyInstaller tail::$line"; done
+            exit 1
+          fi
           tail -20 pyinstaller.log
       - name: Empacotar desktop
         shell: bash
