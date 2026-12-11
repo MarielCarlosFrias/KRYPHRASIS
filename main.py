@@ -417,7 +417,12 @@ class KryphrasisApp(App):
         for candidate in candidates:
             text = shared_text_from_intent(candidate)
             if text:
-                self._apply_shared_text(text)
+                # O despacho do Android corre NOUTRA thread: tocar em
+                # widgets aqui rebenta com "Cannot change graphics
+                # instruction outside the main Kivy thread" (confirmado
+                # em emulador). Aplicar na thread principal via Clock.
+                Clock.schedule_once(
+                    lambda _dt, shared=text: self._apply_shared_text(shared), 0)
                 return True
         return False
 

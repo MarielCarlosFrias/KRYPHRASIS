@@ -1264,6 +1264,10 @@ class KivyIntegrationRegressions(unittest.TestCase):
                 return "SEGUNDO-TEXTO-999"
 
         self.assertTrue(self.app._on_new_intent(_FakeIntent()))
+        # O callback agenda na thread principal (Clock): bombear o relógio.
+        from kivy.clock import Clock
+
+        Clock.tick()
         self.assertEqual(self.app.decrypt_screen.cipher_input.text, "SEGUNDO-TEXTO-999")
         self.assertEqual(self.app.current_tab, "decrypt")
         self.assertFalse(self.app._apply_shared_text(""))

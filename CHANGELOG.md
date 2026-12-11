@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Fixed
+- **Android share intent (`ACTION_SEND`) end-to-end** (validated on a
+  real emulator with logcat/screenshots): the buildozer key is
+  `android.manifest.intent_filters` (the shorter variant is silently
+  ignored, so v1.4.0's APK never registered for shares); the
+  filters file must not carry an `<?xml?>` declaration (p4a inserts
+  it mid-manifest); a shared text now opens the Decrypt tab
+  automatically; and `on_new_intent` handling is scheduled onto the
+  Kivy main thread (the Android callback runs on a Binder thread and
+  widget updates there raise "Cannot change graphics instruction
+  outside the main Kivy thread").
+
 ### Added
 - **QR reading from image files** (`core/qr.py`): decode PNG/JPG QR
   images with `zxing-cpp`+Pillow (Vault → Ler QR de Imagem, CLI

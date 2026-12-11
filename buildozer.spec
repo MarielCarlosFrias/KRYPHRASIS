@@ -7,7 +7,7 @@ source.dir = .
 source.include_exts = py,json,png,jpg,kv,atlas,ttf,txt,xml
 source.exclude_dirs = tests, venv, .venv, .kivyenv, refapp, .runtime-data, .pytest_cache
 source.exclude_patterns = *.pyc, *.tmp, *~, .*
-version = 1.4.1
+version = 1.4.2
 # Sem pillow de propósito: a receita Pillow do p4a antigo constrói a
 # wheel com o hostpython via pyproject_hooks e falha ('No module math'
 # no subprocesso isolado). O Kivy usa os providers SDL2 para PNG/TTF.

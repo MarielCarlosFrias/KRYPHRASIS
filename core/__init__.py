@@ -1,6 +1,6 @@
 """Módulo Core do KRYPHRASIS."""
 
-__version__ = "1.4.1"
+__version__ = "1.4.2"
 from .cipher import (
     count_token_frequencies,
     decrypt_text_with_mapping,
