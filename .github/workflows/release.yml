@@ -157,20 +157,30 @@ jobs:
             libgl1 libglib2.0-0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libmtdev1
       # O hook do Kivy importa kivy.core num subprocesso isolado: sem
       # display/GL o runner morre (SDL sem X; GDI 1.1 no Windows).
-      # GL mock em todo o lado; janela mock só no Linux (no Windows
-      # o mock window falha e o ensure_window sai com código 1 —
-      # aí a janela SDL2 real funciona, com o GL mock a evitar o
-      # exit crítico de versão do GDI).
+      # GL mock em todo o lado; janela mock no Linux e no macOS (o
+      # subprocesso SDL2 real do PyInstaller falhou no runner macOS);
+      # no Windows o mock window falha e o ensure_window sai com
+      # código 1 — aí a janela SDL2 real funciona, com GL mock.
+      # Em caso de falha, as linhas ERROR do log viram anotações
+      # ::error:: visíveis na página do run (diagnóstico sem acesso
+      # aos logs completos).
       - name: Build PyInstaller
         shell: bash
         env:
           KIVY_GL_BACKEND: mock
-          KIVY_WINDOW: ${{ runner.os == 'Linux' && 'mock' || 'sdl2' }}
+          KIVY_WINDOW: ${{ runner.os == 'Windows' && 'sdl2' || 'mock' }}
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then SEP=";"; else SEP=":"; fi
           pyinstaller --noconfirm --clean --name kryphrasis \
             --add-data "assets${SEP}assets" \
-            main.py
+            main.py > pyinstaller.log 2>&1 || {
+              grep -E 'ERROR|Traceback|ModuleNotFound|No module named' pyinstaller.log \
+                | tail -30 \
+                | while IFS= read -r line; do echo "::error title=PyInstaller build::$line"; done
+              tail -40 pyinstaller.log
+              exit 1
+            }
+          tail -20 pyinstaller.log
       - name: Empacotar desktop
         shell: bash
         run: |
