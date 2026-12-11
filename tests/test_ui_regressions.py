@@ -1253,6 +1253,21 @@ class KivyIntegrationRegressions(unittest.TestCase):
         self.assertEqual(reloaded.saved_prefs.get("draft_encrypt"),
                          "texto rascunho selado xyz")
 
+    def test_shared_text_opens_decrypt_tab(self):
+        # Arranque a frio e on_new_intent partilham o mesmo caminho.
+        self.assertTrue(self.app._apply_shared_text("CIFRADO-SHARE-123"))
+        self.assertEqual(self.app.decrypt_screen.cipher_input.text, "CIFRADO-SHARE-123")
+        self.assertEqual(self.app.current_tab, "decrypt")
+
+        class _FakeIntent:
+            def getStringExtra(self, key):
+                return "SEGUNDO-TEXTO-999"
+
+        self.assertTrue(self.app._on_new_intent(_FakeIntent()))
+        self.assertEqual(self.app.decrypt_screen.cipher_input.text, "SEGUNDO-TEXTO-999")
+        self.assertEqual(self.app.current_tab, "decrypt")
+        self.assertFalse(self.app._apply_shared_text(""))
+
     def test_history_opt_in_records_and_clears(self):
         self.assertEqual(self.app.get_history(), [])
         self.app.record_history("cifrado", "Δ Ω")

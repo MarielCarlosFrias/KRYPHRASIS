@@ -358,6 +358,7 @@ class KryphrasisApp(App):
         Clock.schedule_once(lambda _dt: self._initial_sync(), 0)
         Window.bind(on_key_down=self._on_window_key_down)
         Window.bind(width=self._on_window_width)
+        self._bind_android_new_intent()
         self._update_compact_layout(Window.width)
         return root
 
@@ -393,6 +394,44 @@ class KryphrasisApp(App):
                 f"Detalhe: {self.repository.last_load_error}",
             )
 
+    def _apply_shared_text(self, text: str) -> bool:
+        """Aplica um texto partilhado (ACTION_SEND) ao ecrã Decifrar."""
+        if not text:
+            return False
+        Logger.info("KRYPHRASIS: texto partilhado recebido (%d caracteres)", len(text))
+        self.decrypt_source_text = text
+        self.decrypt_screen.set_cipher_text(text)
+        self.switch_screen("decrypt")
+        return True
+
+    def _on_new_intent(self, intent=None, *args, **kwargs):
+        """Rota alternativa de entrega de intents, se a atividade a despachar.
+
+        Registado abaixo com `android.activity.bind(on_new_intent=...)`:
+        sem isto, um texto partilhado com a app já aberta é entregue à
+        instância existente (singleTask) e nunca lido — confirmado em
+        emulador. Aceita assinatura flexível porque o despacho do
+        `android` pode passar o intent de várias formas.
+        """
+        candidates = [intent, *args, kwargs.get("intent"), kwargs.get("data")]
+        for candidate in candidates:
+            text = shared_text_from_intent(candidate)
+            if text:
+                self._apply_shared_text(text)
+                return True
+        return False
+
+    def _bind_android_new_intent(self):
+        """Liga `on_new_intent` no Android; no-op silencioso noutras plataformas."""
+        if platform != "android":
+            return
+        try:
+            import android.activity
+
+            android.activity.bind(on_new_intent=self._on_new_intent)
+        except Exception:
+            pass
+
     def _consume_android_share(self):
         """Texto partilhado para a app no Android (ACTION_SEND), se existir.
 
@@ -406,10 +445,7 @@ class KryphrasisApp(App):
             from jnius import autoclass
 
             activity = autoclass("org.kivy.android.PythonActivity").mActivity
-            text = shared_text_from_intent(activity.getIntent())
-            if text:
-                self.decrypt_source_text = text
-                self.decrypt_screen.set_cipher_text(text)
+            self._apply_shared_text(shared_text_from_intent(activity.getIntent()))
         except Exception:
             pass
 

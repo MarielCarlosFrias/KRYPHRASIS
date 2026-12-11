@@ -7,7 +7,7 @@ source.dir = .
 source.include_exts = py,json,png,jpg,kv,atlas,ttf,txt,xml
 source.exclude_dirs = tests, venv, .venv, .kivyenv, refapp, .runtime-data, .pytest_cache
 source.exclude_patterns = *.pyc, *.tmp, *~, .*
-version = 1.4.0
+version = 1.4.1
 # Sem pillow de propósito: a receita Pillow do p4a antigo constrói a
 # wheel com o hostpython via pyproject_hooks e falha ('No module math'
 # no subprocesso isolado). O Kivy usa os providers SDL2 para PNG/TTF.
@@ -30,7 +30,9 @@ android.allow_backup = True
 # acesso sem permissões especiais fica limitado às pastas da própria app.
 android.permissions = READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE
 # Receber texto partilhado de outras apps (ACTION_SEND) em Decifrar.
-android.intent_filters = intent_filters.xml
+# Chave correta do buildozer/p4a (confirmado no manifesto do APK:
+# `android.intent_filters` é ignorada silenciosamente).
+android.manifest.intent_filters = intent_filters.xml
 android.presplash_color = #0D1117
 icon.filename = %(source.dir)s/assets/branding/app_icon.png
 android.adaptive_icon.foreground_432x432 = %(source.dir)s/assets/branding/adaptive_foreground.png

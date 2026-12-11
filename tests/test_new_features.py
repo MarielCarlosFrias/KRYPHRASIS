@@ -396,7 +396,7 @@ class AndroidIntentTests(unittest.TestCase):
         self.assertIn("android.intent.action.SEND", actions)
         self.assertIn("text/plain", mime)
         spec = (root / "buildozer.spec").read_text(encoding="utf-8")
-        self.assertIn("android.intent_filters = intent_filters.xml", spec)
+        self.assertIn("android.manifest.intent_filters = intent_filters.xml", spec)
 
 
 class ReleaseWorkflowTests(unittest.TestCase):

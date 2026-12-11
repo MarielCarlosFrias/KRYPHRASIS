@@ -1,6 +1,6 @@
 [project]
 name = "kryphrasis"
-version = "1.4.0"
+version = "1.4.1"
 description = "Aplicação nativa multiplataforma de cifras personalizadas em Python e Kivy"
 authors = [{ name = "MarielCarlosFrias" }]
 readme = "README.md"
